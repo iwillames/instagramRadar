@@ -899,7 +899,10 @@ async function engajarUm() {
   const curtidas = engajamentosHoje('curtida');
   const comentarios = engajamentosHoje('comentario');
   const podeCurtir = curtidas < cfg.curtir_max_dia;
-  const podeComentar = comentarios < cfg.comentar_max_dia && iaMod.disponivel();
+  // Freio (18/09/2026): o comentário automático falhou 19 vezes seguidas sem ninguém perceber. 3 falhas seguidas no dia = pausa até amanhã, com UM aviso.
+  const hojeCom = new Date().toISOString().slice(0, 10);
+  const comentarPausado = obterConfig('agente_comentar_pausado') === hojeCom;
+  const podeComentar = !comentarPausado && comentarios < cfg.comentar_max_dia && iaMod.disponivel();
   if (!podeCurtir && !podeComentar) return { pulado: `tetos do dia atingidos (${curtidas} curtidas, ${comentarios} comentários)` };
   const alvo = proximoAlvoEngajamento();
   if (!alvo) return { pulado: 'nenhum post recente de maker para engajar' };
@@ -927,6 +930,7 @@ async function engajarUm() {
         passo = `comentando no post de @${alvo.username}: "${c.texto}"`;
         const rc = await navegador.comentar(alvo.permalink, c.texto);
         registrarEngajamento(alvo, 'comentario', 'OK', { texto: c.texto });
+        definirConfig('agente_comentar_falhas', '0');
         resumo.comentou = true;
         if (alvo.id) db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(alvo.id, 'nota', `Agente comentou no post ${alvo.permalink}: "${c.texto}"`, agora());
         // Confirmação de todo comentário publicado (pedido do Isaac, 17/09): conferido na página e avisado no Telegram
@@ -954,7 +958,19 @@ async function engajarUm() {
       registrar('aviso', 'engajar', 'A extensão do Chrome está desatualizada (não conhece curtir/comentar). Recarregue "Radar WilPrintFlow · Ponte" em chrome://extensions.');
       return { pulado: 'extensão desatualizada' };
     }
-    registrarEngajamento(alvo, resumo.textoTentado ? 'comentario' : 'curtida', 'ERRO', { texto: resumo.textoTentado || null, erro: String(e.message).slice(0, 200) });
+    registrarEngajamento(alvo, resumo.textoTentado ? 'comentario' : 'curtida', 'ERRO', { texto: resumo.textoTentado || null, erro: String(e.message).slice(0, 300) });
+    if (resumo.textoTentado && !sinalDeBloqueio(e.message)) {
+      const falhas = Number(obterConfig('agente_comentar_falhas') || 0) + 1;
+      definirConfig('agente_comentar_falhas', String(falhas));
+      if (falhas >= 3) {
+        definirConfig('agente_comentar_pausado', new Date().toISOString().slice(0, 10));
+        definirConfig('agente_comentar_falhas', '0');
+        registrar('erro', 'engajar', `Comentários PAUSADOS até amanhã: 3 falhas seguidas ao publicar (última: ${String(e.message).slice(0, 160)}). Curtidas e follows seguem normais.`);
+        return { pulado: 'comentários pausados por falhas seguidas' };
+      }
+      registrar('aviso', 'engajar', `@${alvo.username}: comentário não publicado (${falhas}/3): ${String(e.message).slice(0, 200)}`);
+      return { username: alvo.username, curtiu: resumo.curtiu, comentou: false };
+    }
     registrar('erro', 'engajar', `@${alvo.username}: ${e.message}`);
     if (sinalDeBloqueio(e.message)) { definirConfig('agente_engajar', 0); registrar('erro', 'engajar', 'Engajamento DESLIGADO: o Instagram mostrou sinal de restrição. Revise a conta antes de religar.'); }
     throw e;

@@ -235,26 +235,50 @@ async function pgComentar(texto) {
   if (/recaptcha|challenge/.test(location.pathname)) return { erro: 'instagram pediu verificação' };
   const trecho = String(texto).slice(0, 30);
   if (document.body.innerText.includes(trecho)) return { ok: true, ja: true };
+  // Diagnóstico de 18/09/2026 (19 tentativas, 19 falhas): na aba em segundo plano o execCommand devolve true e não insere nada;
+  // depois do input o React TROCA o nó do textarea (a referência antiga fica solta, e form.requestSubmit() nela não faz nada);
+  // e o botão "Publicar" não aparece em 1 s. Por isso: sempre reconsultar o campo, esperar o botão e ter o Enter como último recurso.
+  const campo = () => document.querySelector('textarea[aria-label], textarea');
   let ta = null;
-  for (let i = 0; i < 20 && !ta; i++) { await espera(500); ta = document.querySelector('textarea'); }
+  for (let i = 0; i < 20 && !ta; i++) { await espera(500); ta = campo(); }
   if (!ta) return { erro: 'campo de comentário não apareceu (' + location.href + ')' };
-  ta.focus();
-  document.execCommand('insertText', false, texto);
-  if (ta.value !== texto) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+  ta.focus(); ta.click();
+  try { document.execCommand('insertText', false, texto); } catch { /* segue para o setter */ }
+  if (campo().value !== texto) {
+    ta = campo();
     setter.call(ta, texto);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  await espera(700);
-  if (ta.value !== texto) return { erro: 'texto divergente no campo (' + ta.value.length + '/' + texto.length + ')' };
-  const botao = [...document.querySelectorAll('div[role="button"], button')].find((b) => /^(Publicar|Post)$/i.test((b.textContent || '').trim()));
-  if (botao) botao.click(); else ta.form ? ta.form.requestSubmit() : ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await espera(800);
+  ta = campo();
+  if (!ta || ta.value !== texto) return { erro: 'texto divergente no campo (' + (ta ? ta.value.length : 0) + '/' + texto.length + ')' };
+
+  // botão Publicar: procura até 6 s, de preferência dentro do mesmo formulário
+  const acharBotao = () => {
+    const t = campo(); const raiz = (t && (t.form || t.closest('form') || t.closest('section'))) || document;
+    const cand = (r) => [...r.querySelectorAll('div[role="button"], button, [type="submit"]')].find((b) => /^(Publicar|Postar|Post)$/i.test((b.textContent || '').trim()) && b.getAttribute('aria-disabled') !== 'true' && !b.disabled);
+    return cand(raiz) || cand(document);
+  };
+  let botao = null;
+  for (let i = 0; i < 12 && !botao; i++) { botao = acharBotao(); if (!botao) await espera(500); }
+  let via = null;
+  if (botao) { botao.click(); via = 'botao'; }
+  else {
+    const t = campo(); const form = t && (t.form || t.closest('form'));
+    if (form && form.requestSubmit) { form.requestSubmit(); via = 'form'; }
+    else if (t) { for (const tipo of ['keydown', 'keypress', 'keyup']) t.dispatchEvent(new KeyboardEvent(tipo, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })); via = 'enter'; }
+  }
   let ok = false;
-  for (let i = 0; i < 24 && !ok; i++) { await espera(500); ok = ta.value.trim() === '' && document.body.innerText.includes(trecho); }
+  for (let i = 0; i < 24 && !ok; i++) { await espera(500); const t = campo(); ok = (!t || t.value.trim() === '') && document.body.innerText.includes(trecho); }
   const aviso = (document.body.innerText.match(/(Tente novamente mais tarde|Try Again Later|restringimos|We restrict|Não foi possível publicar|Couldn't post)[^\n]{0,80}/i) || [])[0];
   if (aviso) return { erro: 'bloqueio de ações: ' + aviso };
-  if (!ok) return { erro: 'não confirmei o comentário publicado' };
-  return { ok: true, ja: false };
+  if (!ok) {
+    const t = campo();
+    return { erro: 'não confirmei o comentário publicado', diag: { via, achouBotao: Boolean(botao), campoFicou: t ? t.value.length : null, visivel: document.visibilityState, foco: document.hasFocus() } };
+  }
+  return { ok: true, ja: false, via };
 }
 function urlDoPost(u) { const m = String(u || '').match(/instagram\.com\/(?:p|reel|reels)\/([A-Za-z0-9_-]+)/); return m ? 'https://www.instagram.com/p/' + m[1] + '/' : null; }
 

@@ -509,7 +509,7 @@ async function tiktokPerfil(username) {
 async function comentar(url, texto) {
   if (!usarPonte()) throw new ErroNavegador('Comentar só está disponível no modo extensão');
   const r = await ponte.executar('comentar', { url: String(url), texto: String(texto) }, { timeoutMs: 120000 });
-  if (!r || r.erro) throw new ErroNavegador(r ? r.erro : 'sem resposta da extensão');
+  if (!r || r.erro) throw new ErroNavegador(r ? `${r.erro}${r.diag ? ` · diag: ${JSON.stringify(r.diag)}` : ''}` : 'sem resposta da extensão');
   return r;
 }
 
