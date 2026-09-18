@@ -109,6 +109,10 @@ WilPrintFlow: precificação e gestão para quem imprime em 3D. Cadastro de impr
 - **Vídeo diário** (`src/video_diario.js`): 18:30 gera, 19:30 publica nos dois; tema = Reel campeão de views; prévia no Telegram com botão de cancelar. Modelo Veo 3.1 Lite com som (fala clara, 14 créditos).
 - **TikTok Negócio** (`src/tiktok_negocio.js`, 18/09/2026): análise do TikTok mostrou que o que viraliza para o NOSSO comprador é "negócio de impressão 3D" (quanto cobrar, produtos que vendem, nichos, começar negócio), não ASMR de brinquedo. Ter/qui 12:30 e sáb 11:00; gera 1 h antes; roteiro = pergunta na tela + lista de 3 + solução + uma fala + música; prévia com botões no Telegram e **nada sai sem o OK do Isaac**. Temas em rodízio em `TEMAS`.
 - **Orçamento** (`src/orcamento.js`): créditos Higgsfield renovam dia 15 (1.000/mês, plano Plus). Reserva 14/dia para o diário até a renovação; extras só com o que sobra; `POST /api/videos` recusa acima do disponível (salvo `forcar`). `/orcamento` no Telegram.
+- **Métricas do TikTok** (`src/tiktok_metricas.js`, extensão ≥1.2.3): 1 leitura/dia às 18:05 numa janela própria sem foco (o TikTok não desenha a grade em aba de segundo plano; cargas repetidas dão "Algo deu errado"). Casa vídeo ↔ publicação pelo título (12→9→6 palavras, candidato único). `/tiktok_metricas`.
+- **Relatório semanal** (`src/relatorio_semanal.js`): domingo 20:00 no Telegram e `/relatorio_semanal`.
+- **Clipes reais**: vídeo enviado no chat do Telegram vira `clipes` (arquivo em `dados/clipes`, até 20 MB); `/publicar_clipe ID legenda` sobe pela Higgsfield (`hfMcp.enviarArquivo`) e abre a prévia com botões.
+- **Alertas**: conta errada ou Chrome sem login por 30 min → alerta forte no Telegram (`alertarParado` em `agente.js`).
 - **Regras de roteiro** (`src/ia.js`): no máximo UMA fala de até 6 palavras com a mesma frase na tela; música de fundo instrumental sempre; legenda passa por trava anti-`??`/`�` nas rotas de publicação. Legenda nunca montada pelo PowerShell (estragou o UTF-8 em 18/09).
 
 ## Convenções

@@ -380,6 +380,11 @@ function migrar() {
     video_id TEXT PRIMARY KEY, url TEXT, descricao TEXT, visualizacoes INTEGER, fixado INTEGER DEFAULT 0,
     publicacao_id INTEGER, primeira_coleta TEXT, coletado_em TEXT
   )`);
+  // Clipes reais enviados pelo Isaac no Telegram (arquivo em dados/clipes, fora do git)
+  db.exec(`CREATE TABLE IF NOT EXISTS clipes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, arquivo TEXT, descricao TEXT, tamanho INTEGER, duracao INTEGER,
+    telegram_file_id TEXT, hf_media_id TEXT, hf_url TEXT, video_id INTEGER, usado_em TEXT, criado_em TEXT
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS tiktok_conta (
     id INTEGER PRIMARY KEY AUTOINCREMENT, usuario TEXT, seguidores INTEGER, curtidas_total INTEGER, videos INTEGER, coletado_em TEXT
   )`);

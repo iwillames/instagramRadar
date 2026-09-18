@@ -154,6 +154,24 @@ let contaCache = { username: null, em: 0 };
 // Conta errada no Chrome para o agente parado: avisar UMA vez (e a cada 2 h), não a cada ciclo (17/09: 38 avisos iguais em uma manhã)
 let contaErrada = { username: null, desde: null, ultimoAviso: 0 };
 const AVISO_CONTA_CADA = 2 * 60 * 60 * 1000;
+// Chrome sem login: mesma lógica (desde quando, alerta forte no Telegram depois de 30 min parado)
+let semLogin = { desde: null, alertou: false };
+const ALERTA_PARADO_MIN = 30;
+function alertarParado() {
+  const tg = (texto) => { try { telegram.enviar(texto).catch(() => {}); } catch { /* opcional */ } };
+  const min = (t) => Math.round((Date.now() - Date.parse(t)) / 60000);
+  if (contaErrada.username && !contaErrada.alertou && min(contaErrada.desde) >= ALERTA_PARADO_MIN) {
+    contaErrada.alertou = true;
+    tg(`⛔ <b>Agente parado há ${min(contaErrada.desde)} min</b>
+O Chrome está logado em @${contaErrada.username}, e o agente trabalha com @${obterCfg().conta}.
+Troque a conta no Chrome: ele volta sozinho no próximo ciclo.`);
+  }
+  if (semLogin.desde && !semLogin.alertou && min(semLogin.desde) >= ALERTA_PARADO_MIN) {
+    semLogin.alertou = true;
+    tg(`⛔ <b>Agente parado há ${min(semLogin.desde)} min</b>
+O Chrome está sem login no Instagram. Entre na conta @${obterCfg().conta}: ele volta sozinho no próximo ciclo.`);
+  }
+}
 async function garantirNavegador(ciclo) {
   const cfg = obterCfg();
   await navegador.abrir({ visivel: cfg.visivel !== 0 });
@@ -161,15 +179,19 @@ async function garantirNavegador(ciclo) {
     contaCache = { username: await navegador.contaLogada(), em: Date.now() };
   }
   if (!contaCache.username) {
-    registrar('aviso', ciclo, 'Chrome do agente sem login no Instagram: entre na conta na janela aberta e tente de novo.');
+    if (!semLogin.desde) { semLogin = { desde: agora(), alertou: false }; registrar('aviso', ciclo, 'Chrome do agente sem login no Instagram: entre na conta na janela aberta e tente de novo.'); }
     return null;
+  }
+  if (semLogin.desde) {
+    registrar('info', ciclo, `Login de volta (@${contaCache.username}) depois de ${Math.round((Date.now() - Date.parse(semLogin.desde)) / 60000)} min sem login.`);
+    semLogin = { desde: null, alertou: false };
   }
   if (cfg.conta && contaCache.username !== cfg.conta.replace(/^@/, '').toLowerCase()) {
     const logada = contaCache.username;
     const novo = contaErrada.username !== logada;
     if (novo || Date.now() - contaErrada.ultimoAviso > AVISO_CONTA_CADA) {
       const desde = novo ? agora() : contaErrada.desde;
-      contaErrada = { username: logada, desde, ultimoAviso: Date.now() };
+      contaErrada = { username: logada, desde, ultimoAviso: Date.now(), alertou: novo ? false : contaErrada.alertou };
       const parado = novo ? '' : ` Parado desde ${new Date(desde).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`;
       registrar('erro', ciclo, `AGENTE PARADO: o Chrome está logado em @${logada} e o agente trabalha com @${cfg.conta}. Troque a conta no Chrome; nada sai até lá.${parado}`);
     }
@@ -1016,6 +1038,7 @@ function iniciar() {
   sanearEnviosPresos();
   timer = setInterval(async () => {
     const cfg = obterCfg();
+    alertarParado();
     if (cfg.modo === 'desligado' || ocupado) return;
     try {
       const r = await enviarPendentes();

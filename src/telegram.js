@@ -332,9 +332,35 @@ async function tratarCallback(q) {
 }
 
 // ---------------- mensagens ----------------
+// Baixa o vídeo pela Bot API (limite 20 MB) e registra em clipes; a publicação vem por /publicar_clipe
+async function receberClipe(m, midia, chatId) {
+  const fs = require('node:fs'); const path = require('node:path');
+  const { db, agora } = require('./db');
+  try {
+    if (midia.file_size && midia.file_size > 20 * 1024 * 1024) return enviar(`⚠️ Vídeo com ${Math.round(midia.file_size / 1048576)} MB: o Telegram só me deixa baixar até 20 MB. Envie como vídeo (não como arquivo) para ele comprimir, ou um trecho mais curto.`, { chatId });
+    const info = await api('getFile', { file_id: midia.file_id });
+    const dir = path.join(__dirname, '..', 'dados', 'clipes'); fs.mkdirSync(dir, { recursive: true });
+    const nome = `clipe-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}.mp4`;
+    const destino = path.join(dir, nome);
+    const bin = Buffer.from(await fetch(`https://api.telegram.org/file/bot${TOKEN}/${info.file_path}`, { signal: AbortSignal.timeout(180000) }).then((r) => { if (!r.ok) throw new Error(`download ${r.status}`); return r.arrayBuffer(); }));
+    fs.writeFileSync(destino, bin);
+    const r = db.prepare('INSERT INTO clipes(arquivo, descricao, tamanho, duracao, telegram_file_id, criado_em) VALUES(?,?,?,?,?,?)').run(destino, String(m.caption || '').trim(), bin.length, midia.duration || null, midia.file_id, agora());
+    const id = Number(r.lastInsertRowid);
+    return enviar(`🎥 <b>Clipe #${id} guardado</b> (${Math.round(bin.length / 1048576 * 10) / 10} MB${midia.duration ? `, ${midia.duration} s` : ''})${m.caption ? `
+"${esc(m.caption)}"` : ''}
+
+Para publicar: <code>/publicar_clipe ${id} legenda do Instagram</code> (a prévia vem com os botões). Lista: /clipes`, { chatId });
+  } catch (e) {
+    return enviar(`⚠️ Não consegui guardar o vídeo: ${esc(e.message)}`, { chatId });
+  }
+}
+
 async function tratarMensagem(m) {
   const chatId = String(m.chat.id);
   const texto = String(m.text || '').trim();
+  // Vídeo enviado pelo Isaac (clipe real das impressoras): guarda para virar publicação
+  const midia = m.video || (m.document && /^video\//.test(m.document.mime_type || '') ? m.document : null) || m.video_note || null;
+  if (midia && chatId === chatPareado()) return receberClipe(m, midia, chatId);
   if (!texto) return;
   const pareado = chatPareado();
   if (!pareado) {

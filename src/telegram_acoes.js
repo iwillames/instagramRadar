@@ -386,6 +386,32 @@ function iniciar(telegram, servicos) {
   tg.registrarComando('humor', cmdHumor, { ajuda: 'situação · vídeo com personagens e fala, roteiro para aprovar', secao: C });
   tg.registrarComando('post', cmdPost, { ajuda: 'mensagem · post estático (arte + legenda), com prévia', secao: C });
   tg.registrarComando('videos', cmdVideos, { ajuda: 'últimos vídeos gerados', secao: C });
+  // Clipes reais enviados pelo Isaac no chat (vídeo do celular das impressoras)
+  tg.registrarComando('clipes', async ({ chatId }) => {
+    const itens = db.prepare('SELECT id, descricao, tamanho, duracao, usado_em, criado_em FROM clipes ORDER BY id DESC LIMIT 15').all();
+    if (!itens.length) return tg.enviar('Nenhum clipe ainda. Mande um vídeo curto das impressoras aqui no chat (até 20 MB) que eu guardo.', { chatId });
+    return tg.enviar(['🎥 <b>Clipes reais</b>', ...itens.map((c) => `#${c.id} · ${c.duracao ? `${c.duracao} s · ` : ''}${Math.round((c.tamanho || 0) / 1048576 * 10) / 10} MB${c.usado_em ? ' · publicado' : ''}${c.descricao ? ` · "${esc(c.descricao.slice(0, 60))}"` : ''}`), '', '<i>/publicar_clipe ID legenda do Instagram → prévia com botões</i>'].join('\n'), { chatId });
+  }, { ajuda: 'clipes reais guardados (mande um vídeo no chat para adicionar)', secao: C });
+  tg.registrarComando('publicar_clipe', async ({ chatId, args }) => {
+    const m = String(args || '').trim().match(/^(\d+)\s+([\s\S]{10,})$/);
+    if (!m) return tg.enviar('Use: /publicar_clipe ID legenda do Instagram (a legenda precisa ter pelo menos 10 caracteres).', { chatId });
+    const clipe = db.prepare('SELECT * FROM clipes WHERE id=?').get(Number(m[1]));
+    if (!clipe) return tg.enviar(`Clipe #${m[1]} não existe. Veja /clipes.`, { chatId });
+    if (!s.hfMcp.conectado()) return tg.enviar('Higgsfield (MCP) desconectada: preciso dela para hospedar o vídeo.', { chatId });
+    await tg.enviar(`⏳ Subindo o clipe #${clipe.id} para hospedagem e preparando o rascunho…`, { chatId });
+    try {
+      let url = clipe.hf_url;
+      if (!url) { const up = await s.hfMcp.enviarArquivo(clipe.arquivo, 'video/mp4'); url = up.url; db.prepare('UPDATE clipes SET hf_media_id=?, hf_url=? WHERE id=?').run(up.media_id, up.url, clipe.id); }
+      const legenda = m[2].trim();
+      const r = db.prepare(`INSERT INTO videos(tema, prompt_imagem, prompt_video, modelo, imagem_url, video_url, status, etapa, legenda, criado_em, atualizado_em)
+        VALUES(?,?,?,?,NULL,?,'PRONTO',NULL,?,?,?)`).run(`Clipe real #${clipe.id}${clipe.descricao ? ` · ${clipe.descricao.slice(0, 60)}` : ''}`, null, 'clipe real gravado pelo Isaac (sem geração)', 'clipe', url, legenda, agora(), agora());
+      const videoId = Number(r.lastInsertRowid);
+      db.prepare('UPDATE clipes SET video_id=? WHERE id=?').run(videoId, clipe.id);
+      await aoVideoPronto(videoId);
+    } catch (e) {
+      return tg.enviar(`⚠️ Não consegui preparar o clipe: ${esc(e.message)}`, { chatId });
+    }
+  }, { ajuda: 'ID legenda · sobe um clipe real e abre a prévia com os botões de publicar', secao: C });
   tg.registrarComando('rascunhos', cmdRascunhos, { ajuda: 'publicar, agendar ou descartar rascunhos', secao: C });
   tg.registrarComando('legenda', cmdLegenda, { ajuda: 'ID texto · troca a legenda de um rascunho', secao: C });
   tg.registrarComando('agendar', cmdAgendar, { ajuda: 'ID HH:MM [DD/MM] · agenda no Instagram', secao: C });

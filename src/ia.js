@@ -256,7 +256,7 @@ const ESQUEMA_ROTEIRO = {
     prompt_imagem: { type: 'string', description: 'Prompt em INGLÊS para o quadro inicial 9:16 fotorrealista, descrevendo a cena, luz, paleta laranja/preto/branco, textos visíveis em português, e a faixa preta no rodapé com "WilPrintFlow" em laranja' },
     prompt_video: { type: 'string', description: 'Prompt em INGLÊS do movimento de câmera/cena para animar o quadro (plano único, sem cortes, faixa do rodapé parada). Fala: nenhuma ou UMA só, de até 6 palavras, dita devagar, com a mesma frase escrita na tela; descreva a voz (ex.: "clear slow Brazilian Portuguese, one short line"). SEMPRE peça música de fundo instrumental suave do início ao fim (ex.: "soft instrumental background music throughout, no vocals"), junto do som ambiente' },
     legenda_instagram: { type: 'string', description: 'Legenda completa: gancho, contexto em 1–2 frases, lista de 3–5 itens com emoji, frase de fechamento, CTA "Teste grátis no link da bio", hashtags (#impressao3d #impressora3d #printfarm #3dprintingbrasil #maker3d + 1–2 do tema). Até 900 caracteres' },
-    titulo_tiktok: { type: 'string', description: 'Gancho + 2–3 hashtags, NO MÁXIMO 150 caracteres' },
+    titulo_tiktok: { type: 'string', description: 'Legenda do TikTok, diferente da do Instagram: a dor como PERGUNTA direta ao maker + pedido de comentário ("comenta aí", "qual é o seu?") + 2–3 hashtags entre #impressao3d #impressora3d #impressao3dbrasil #filamento3d #3dprinting. NO MÁXIMO 150 caracteres' },
     clima_musica: { type: 'string', enum: ['calmo', 'tenso', 'energico'] },
     justificativa: { type: 'string', description: 'Uma frase: por que essa cena traduz a dor' },
   },

@@ -24,6 +24,7 @@ const CICLOS = {
   video_diario: { cat: 'conteudo', icone: '🎬', titulo: 'Vídeo diário' },
   tiktok_negocio: { cat: 'conteudo', icone: '🎯', titulo: 'TikTok Negócio' },
   tiktok: { cat: 'conteudo', icone: '🎵', titulo: 'TikTok' },
+  relatorio: { cat: 'comando', icone: '📊', titulo: 'Relatório' },
   config: { cat: 'comando', icone: '🎛', titulo: 'Configuração' },
   navegador: { cat: 'sistema', icone: '🌐', titulo: 'Chrome' },
   agendador: { cat: 'sistema', icone: '⏱', titulo: 'Agendador' },

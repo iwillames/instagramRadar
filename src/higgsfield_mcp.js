@@ -362,8 +362,34 @@ function estado() {
   };
 }
 
+// Sobe um arquivo local (clipe real gravado pelo Isaac) e devolve { media_id, url } para publicar no Instagram/TikTok
+async function enviarArquivo(caminho, contentType = 'video/mp4') {
+  const fs = require('node:fs');
+  const nome = require('node:path').basename(caminho);
+  const r = await executar('media_upload', { filename: nome, content_type: contentType, method: 'upload_url' });
+  const achar = (o, chaves) => {
+    if (!o || typeof o !== 'object') return null;
+    for (const k of chaves) if (o[k]) return o[k];
+    for (const v of Object.values(o)) { const x = achar(v, chaves); if (x) return x; }
+    return null;
+  };
+  const primeiroJson = (t) => { try { return JSON.parse(String(t).match(/\{[\s\S]*\}/)[0]); } catch { return null; } };
+  const bruto = r.dados || primeiroJson(r.texto);
+  const uploadUrl = achar(bruto, ['upload_url', 'uploadUrl']) || (String(r.texto).match(/https:\/\/\S+X-Amz-Signature=\S+/) || [])[0];
+  const mediaId = achar(bruto, ['media_id', 'mediaId', 'id']) || (String(r.texto).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i) || [])[1];
+  if (!uploadUrl || !mediaId) throw new ErroHiggsfieldMcp(`media_upload sem upload_url/media_id: ${String(r.texto).slice(0, 300)}`);
+  const bin = fs.readFileSync(caminho);
+  const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: bin, signal: AbortSignal.timeout(5 * 60000) });
+  if (!put.ok) throw new ErroHiggsfieldMcp(`PUT do arquivo falhou: HTTP ${put.status}`);
+  const c = await executar('media_confirm', { media_id: mediaId, type: contentType.startsWith('video') ? 'video' : 'image' });
+  const brutoC = c.dados || primeiroJson(c.texto);
+  const url = achar(brutoC, ['url', 'file_url', 'media_url', 'cdn_url']) || (String(c.texto).match(/https:\/\/[^\s"')]+\.(?:mp4|mov|png|jpe?g)/i) || [])[0];
+  if (!url) throw new ErroHiggsfieldMcp(`media_confirm sem URL: ${String(c.texto).slice(0, 300)}`);
+  return { media_id: mediaId, url };
+}
+
 module.exports = {
-  iniciarLogin, concluirLogin, conectado, desconectar, listarFerramentas, executar, estado, ErroHiggsfieldMcp,
+  enviarArquivo, iniciarLogin, concluirLogin, conectado, desconectar, listarFerramentas, executar, estado, ErroHiggsfieldMcp,
   gerarImagem, gerarVideo, importarImagem, aguardarJob, custo, saldo, MODELOS_VIDEO, MODELO_IMAGEM, modeloVideo,
   tiktokContas, tiktokContaAtiva, tiktokConectar, tiktokMusicas, tiktokPublicarVideo, tiktokStatus, TIKTOK_TITULO_MAX,
 };

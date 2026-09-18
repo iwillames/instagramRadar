@@ -43,7 +43,7 @@ async function coletar({ origem = 'agendador' } = {}) {
   emExecucao = true;
   try {
     const perfil = await navegador.tiktokPerfil(usuario());
-    if (!perfil || !Array.isArray(perfil.videos)) throw new Error('perfil sem vídeos legíveis');
+    if (!perfil || !Array.isArray(perfil.videos) || !perfil.videos.length) throw new Error('perfil sem vídeos legíveis');
     const t = agora();
     const up = db.prepare(`INSERT INTO tiktok_metricas(video_id, url, descricao, visualizacoes, fixado, primeira_coleta, coletado_em) VALUES(?,?,?,?,?,?,?)
       ON CONFLICT(video_id) DO UPDATE SET url=excluded.url, descricao=CASE WHEN excluded.descricao <> '' THEN excluded.descricao ELSE tiktok_metricas.descricao END,
@@ -64,7 +64,7 @@ async function coletar({ origem = 'agendador' } = {}) {
 }
 
 function resumo() {
-  const conta = db.prepare('SELECT * FROM tiktok_conta ORDER BY id DESC LIMIT 1').get() || null;
+  const conta = db.prepare('SELECT * FROM tiktok_conta WHERE seguidores IS NOT NULL ORDER BY id DESC LIMIT 1').get() || null;
   const anterior = db.prepare("SELECT * FROM tiktok_conta WHERE coletado_em < datetime('now', '-1 day') ORDER BY id DESC LIMIT 1").get() || null;
   const videos = db.prepare(`SELECT m.*, p.id AS pub_id, p.permalink AS instagram_permalink FROM tiktok_metricas m LEFT JOIN publicacoes p ON p.id = m.publicacao_id ORDER BY m.visualizacoes DESC`).all();
   return { usuario: usuario(), conta, seguidores_24h: conta && anterior && conta.seguidores != null && anterior.seguidores != null ? conta.seguidores - anterior.seguidores : null, ultima_coleta: conta ? conta.coletado_em : null, videos };

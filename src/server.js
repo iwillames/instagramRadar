@@ -22,6 +22,7 @@ const ponte = require('./ponte');
 const orcamento = require('./orcamento');
 const tiktokNegocio = require('./tiktok_negocio');
 const tiktokMetricas = require('./tiktok_metricas');
+const relatorioSemanal = require('./relatorio_semanal');
 const grafoMod = require('./grafo');
 const fabrica = require('./fabrica_reels');
 const telegram = require('./telegram');
@@ -676,6 +677,7 @@ async function publicarReelNosDois(videoId, body = {}) {
   const r = db.prepare(`INSERT INTO publicacoes(tipo, video_url, imagem_url, legenda, agendar_para, status, criado_em, atualizado_em)
     VALUES('REELS',?,?,?,?,?,?,?)`).run(v.video_url, v.imagem_url, legenda, agendar, status, agora(), agora());
   const pubId = Number(r.lastInsertRowid);
+  if (body.titulo_tiktok) db.prepare('UPDATE publicacoes SET tiktok_titulo=? WHERE id=?').run(String(body.titulo_tiktok).slice(0, 150), pubId);
   db.prepare('UPDATE videos SET publicacao_id=?, atualizado_em=? WHERE id=?').run(pubId, agora(), v.id);
   if (!body.publicar_agora || agendar) return obterPublicacao(pubId);
   // Publica já no Instagram (API) e no TikTok (MCP, trilha em alta automática); erros ficam registrados na publicação
@@ -761,6 +763,7 @@ rota('GET', '/api/saude', () => ({ ok: true, pid: process.pid, no_ar_seg: Math.r
 rota('GET', '/api/video-diario', () => videoDiario.estado());
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
+rota('GET', '/api/relatorio-semanal', async () => ({ dados: relatorioSemanal.dados(7), texto: await relatorioSemanal.montar() }));
 rota('POST', '/api/tiktok-metricas/coletar', () => tiktokMetricas.coletar({ origem: 'painel' }));
 rota('POST', '/api/tiktok-negocio/executar', ({ body }) => { tiktokNegocio.executar({ forcar: true, temaChave: body.tema || null, modelo: body.modelo || null }).catch(() => {}); return { ok: true, iniciado: true }; });
 rota('GET', '/api/orcamento', async () => ({ ...(await orcamento.estado(hfMcp)), gasto_hoje: orcamento.gastoHoje() }));
@@ -1238,6 +1241,7 @@ servidor.listen(config.porta, () => {
     videoDiario.iniciar({ agente, coleta, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarReelNosDois });
     tiktokNegocio.iniciar({ agente, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, aoVideoPronto: telegramAcoes.aoVideoPronto });
     tiktokMetricas.iniciar({ agente, telegram });
+    relatorioSemanal.iniciar({ agente, telegram, hfMcp });
     const cfgAgente = agente.obterCfg();
     console.log(`  Agente:   ${cfgAgente.modo} (até ${cfgAgente.max_dia} DMs/dia, janela ${cfgAgente.janela})`);
   }
