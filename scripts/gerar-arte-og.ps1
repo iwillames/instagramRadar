@@ -1,84 +1,68 @@
-﻿# Arte de compartilhamento (Open Graph) do WilPrintFlow: 1200x630, laranja/preto/branco, texto exato.
+﻿# Arte de compartilhamento (Open Graph) do WilPrintFlow v2: foto de fundo + texto exato. Uso: og2.ps1 <fundo.png> <saida.png>
 Add-Type -AssemblyName System.Drawing
 $W = 1200; $H = 630
+$fundo = [System.Drawing.Image]::FromFile($args[0])
 $bmp = New-Object System.Drawing.Bitmap $W, $H
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'; $g.InterpolationMode = 'HighQualityBicubic'
+$g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'; $g.InterpolationMode = 'HighQualityBicubic'; $g.PixelOffsetMode = 'HighQuality'
 
-$preto   = [System.Drawing.Color]::FromArgb(255, 11, 11, 13)
+# recorte do fundo para 1200x630 (proporção 1,905), preservando o topo da impressora
+$altRecorte = [int]($fundo.Width / ($W / $H))
+$yRecorte = [int][Math]::Max(0, ($fundo.Height - $altRecorte) * 0.35)
+$origem = New-Object System.Drawing.Rectangle 0, $yRecorte, $fundo.Width, $altRecorte
+$g.DrawImage($fundo, (New-Object System.Drawing.Rectangle 0, 0, $W, $H), $origem, [System.Drawing.GraphicsUnit]::Pixel)
+
+$preto   = [System.Drawing.Color]::FromArgb(255, 8, 8, 10)
 $laranja = [System.Drawing.Color]::FromArgb(255, 255, 122, 0)
-$laranja2 = [System.Drawing.Color]::FromArgb(255, 255, 160, 40)
 $branco  = [System.Drawing.Color]::White
-$cinza   = [System.Drawing.Color]::FromArgb(255, 176, 180, 190)
-$grafite = [System.Drawing.Color]::FromArgb(255, 26, 27, 32)
+$cinza   = [System.Drawing.Color]::FromArgb(255, 214, 217, 224)
 
-# fundo preto com brilho laranja discreto no canto direito
-$g.Clear($preto)
-$caminho = New-Object System.Drawing.Drawing2D.GraphicsPath
-$caminho.AddEllipse(640, -260, 900, 900)
-$brilho = New-Object System.Drawing.Drawing2D.PathGradientBrush $caminho
-$brilho.CenterColor = [System.Drawing.Color]::FromArgb(70, 255, 122, 0)
-$brilho.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 255, 122, 0))
-$g.FillPath($brilho, $caminho)
+# véu escuro à esquerda (legibilidade) e embaixo (faixa da oferta)
+$r1 = New-Object System.Drawing.Rectangle 0, 0, 820, $H
+$v1 = New-Object System.Drawing.Drawing2D.LinearGradientBrush $r1, ([System.Drawing.Color]::FromArgb(245, 8, 8, 10)), ([System.Drawing.Color]::FromArgb(0, 8, 8, 10)), 0.0
+$g.FillRectangle($v1, $r1)
+$r2 = New-Object System.Drawing.Rectangle 0, 470, $W, 160
+$v2 = New-Object System.Drawing.Drawing2D.LinearGradientBrush $r2, ([System.Drawing.Color]::FromArgb(0, 8, 8, 10)), ([System.Drawing.Color]::FromArgb(235, 8, 8, 10)), 90.0
+$g.FillRectangle($v2, $r2)
 
-function Texto($t, $fonte, $tam, $estilo, $cor, $x, $y) {
-  $f = New-Object System.Drawing.Font($fonte, $tam, $estilo, [System.Drawing.GraphicsUnit]::Pixel)
-  $b = New-Object System.Drawing.SolidBrush $cor
-  $g.DrawString($t, $f, $b, [single]$x, [single]$y)
-  $m = $g.MeasureString($t, $f); $f.Dispose(); $b.Dispose(); return $m
+function Fonte($tam, $estilo) { New-Object System.Drawing.Font('Segoe UI', $tam, $estilo, [System.Drawing.GraphicsUnit]::Pixel) }
+function Texto($t, $tam, $estilo, $cor, $x, $y) {
+  $f = Fonte $tam $estilo; $b = New-Object System.Drawing.SolidBrush $cor
+  $g.DrawString($t, $f, $b, [single]$x, [single]$y); $m = $g.MeasureString($t, $f); $f.Dispose(); $b.Dispose(); return $m
 }
 function Caixa($x, $y, $w, $h, $r, $cor) {
-  $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $d = $r * 2
+  $p = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = $r * 2
   $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
   $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90); $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90); $p.CloseFigure()
   $b = New-Object System.Drawing.SolidBrush $cor; $g.FillPath($b, $p); $b.Dispose(); $p.Dispose()
 }
+$B = [System.Drawing.FontStyle]::Bold; $N = [System.Drawing.FontStyle]::Regular
 
-# marca: quadrado laranja com "camadas" (peça impressa) + nome
-Caixa 72 64 64 64 14 $laranja
-$camada = New-Object System.Drawing.SolidBrush $preto
-foreach ($i in 0..3) { $g.FillRectangle($camada, 88, (80 + $i * 10), (32 - $i * 0), 5) }
-$g.FillRectangle($camada, 100, 72, 8, 8)
-$null = Texto 'Wil' 'Segoe UI' 44 ([System.Drawing.FontStyle]::Bold) $branco 152 66
-$mW = $g.MeasureString('Wil', (New-Object System.Drawing.Font('Segoe UI', 44, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)))
-$null = Texto 'PrintFlow' 'Segoe UI' 44 ([System.Drawing.FontStyle]::Bold) $laranja (152 + $mW.Width - 14) 66
+# marca: selo laranja com camadas + nome
+Caixa 64 54 60 60 14 $laranja
+$cam = New-Object System.Drawing.SolidBrush $preto
+foreach ($i in 0..3) { $g.FillRectangle($cam, (78 + $i * 3), (96 - $i * 9), (32 - $i * 6), 6) }
+$m = Texto 'Wil' 42 $B $branco 138 56
+$null = Texto 'PrintFlow' 42 $B $laranja (138 + $m.Width - 13) 56
 
 # título
-$null = Texto 'Gestão para quem' 'Segoe UI' 76 ([System.Drawing.FontStyle]::Bold) $branco 66 178
-$null = Texto 'imprime em 3D' 'Segoe UI' 76 ([System.Drawing.FontStyle]::Bold) $laranja 66 262
+$null = Texto 'Gestão para quem' 74 $B $branco 58 160
+$null = Texto 'imprime em 3D' 74 $B $laranja 58 242
 
 # benefícios
-$y = 376
+$y = 356
 foreach ($linha in @('Custo real por peça, com energia e desgaste', 'Fila de produção com prazo e status', 'Orçamento com margem, sem planilha')) {
-  Caixa 72 ($y + 10) 14 14 7 $laranja
-  $null = Texto $linha 'Segoe UI' 30 ([System.Drawing.FontStyle]::Regular) $cinza 100 $y
-  $y += 46
+  Caixa 66 ($y + 11) 12 12 6 $laranja
+  $null = Texto $linha 28 $N $cinza 92 $y
+  $y += 44
 }
 
-# faixa inferior com a oferta
-$g.FillRectangle((New-Object System.Drawing.SolidBrush $grafite), 0, 540, $W, 90)
-$g.FillRectangle((New-Object System.Drawing.SolidBrush $laranja), 0, 540, $W, 4)
-Caixa 66 560 470 52 26 $laranja
-$null = Texto '14 dias grátis · sem cartão' 'Segoe UI' 30 ([System.Drawing.FontStyle]::Bold) $preto 92 567
-$null = Texto 'wilprintflow.com.br' 'Segoe UI' 30 ([System.Drawing.FontStyle]::Bold) $branco 870 567
+# oferta e endereço
+Caixa 58 538 446 58 29 $laranja
+$null = Texto '14 dias grátis · sem cartão' 30 $B $preto 84 548
+$f = Fonte 30 $B; $larg = $g.MeasureString('wilprintflow.com.br', $f).Width; $f.Dispose()
+$null = Texto 'wilprintflow.com.br' 30 $B $branco ($W - $larg - 50) 548
 
-# ilustração à direita: impressora estilizada imprimindo uma peça em camadas
-$lin = New-Object System.Drawing.Pen($laranja, 8); $lin.LineJoin = 'Round'; $lin.StartCap = 'Round'; $lin.EndCap = 'Round'
-$fina = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 90, 94, 104), 6)
-$g.DrawRectangle($fina, 820, 150, 300, 330)          # moldura
-$g.DrawLine($lin, 820, 215, 1120, 215)               # eixo X
-$g.FillRectangle((New-Object System.Drawing.SolidBrush $branco), 945, 196, 50, 40)   # cabeçote
-$bico = @((New-Object System.Drawing.Point 958, 236), (New-Object System.Drawing.Point 982, 236), (New-Object System.Drawing.Point 970, 258))
-$g.FillPolygon((New-Object System.Drawing.SolidBrush $laranja), $bico)
-$g.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 60, 63, 72))), 850, 440, 240, 12)   # mesa
-$larguras = @(170, 170, 150, 150, 120, 120, 90, 90, 60)
-for ($i = 0; $i -lt $larguras.Count; $i++) {
-  $lw = $larguras[$i]; $cor = if ($i % 2) { $laranja2 } else { $laranja }
-  $g.FillRectangle((New-Object System.Drawing.SolidBrush $cor), (970 - $lw / 2), (424 - $i * 17), $lw, 14)
-}
-
-$saida = $args[0]
-$bmp.Save($saida, [System.Drawing.Imaging.ImageFormat]::Png)
-$g.Dispose(); $bmp.Dispose()
-"salvo: $saida ($([math]::Round((Get-Item $saida).Length / 1KB)) KB)"
+$bmp.Save($args[1], [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose(); $bmp.Dispose(); $fundo.Dispose()
+"salvo: $($args[1]) ($([math]::Round((Get-Item $args[1]).Length / 1KB)) KB)"
