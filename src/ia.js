@@ -10,9 +10,18 @@ let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
 
 let cliente = null;
+// Texto cortado no meio de um emoji (slice em legenda/bio) deixa meio par substituto solto, o JSON fica
+// inválido e a API responde 400 "no low surrogate in string" (18/09/2026, engajar @esimpressoes3d).
+// Toda chamada passa por aqui: limpamos as strings do corpo inteiro antes de enviar.
+function bemFormado(v) {
+  if (typeof v === 'string') return v.toWellFormed ? v.toWellFormed().replace(/�/g, '') : v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+  if (Array.isArray(v)) return v.map(bemFormado);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, bemFormado(x)]));
+  return v;
+}
 function obterCliente() {
   if (!cliente) cliente = new Anthropic({ apiKey: config.ia.apiKey });
-  return cliente;
+  return { messages: { create: (corpo, ...resto) => cliente.messages.create(bemFormado(corpo), ...resto) } };
 }
 
 function disponivel() {
