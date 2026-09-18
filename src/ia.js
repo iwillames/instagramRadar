@@ -1,0 +1,309 @@
+'use strict';
+// ============================================================
+// IA (opcional) - classifica leads e escreve abordagens com a Claude API
+// Requer ANTHROPIC_API_KEY no .env e o pacote @anthropic-ai/sdk instalado.
+// Sem isso, o sistema segue funcionando só com as palavras-chave do ICP.
+// ============================================================
+const config = require('./config');
+
+let Anthropic = null;
+try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
+
+let cliente = null;
+function obterCliente() {
+  if (!cliente) cliente = new Anthropic({ apiKey: config.ia.apiKey });
+  return cliente;
+}
+
+function disponivel() {
+  return Boolean(config.ia.ativa && config.ia.apiKey && Anthropic);
+}
+function motivoIndisponivel() {
+  if (!config.ia.ativa) return 'IA desativada (IA_ATIVA=false).';
+  if (!config.ia.apiKey) return 'ANTHROPIC_API_KEY não configurada no .env.';
+  if (!Anthropic) return 'Pacote @anthropic-ai/sdk não instalado (rode: npm install).';
+  return null;
+}
+
+const SISTEMA = `Você é analista de prospecção do WilPrintFlow, um SaaS brasileiro de gestão para quem imprime em 3D:
+controle de pedidos, fila de impressão, custos e precificação por peça, print farm.
+Cliente ideal (ICP): print farms, lojas de impressão 3D, makers que vendem sob encomenda ou em marketplaces
+(Shopee, Elo7, Mercado Livre), pequenos empreendedores que recebem pedidos pelo WhatsApp/Direct.
+Não são clientes: hobbistas que não vendem, canais de curso, revendedores de impressora, contas de software concorrente,
+influenciadores grandes sem operação de venda.
+Escreva sempre em português do Brasil. Seja direto e prático.`;
+
+const ESQUEMA_LEAD = {
+  type: 'object',
+  properties: {
+    classificacao: { type: 'string', enum: ['QUENTE', 'MORNO', 'FRIO', 'FORA'] },
+    score: { type: 'integer', description: 'Inteiro de 0 a 100' },
+    segmento: { type: 'string', description: 'Ex.: print farm, loja de action figures, maker sob encomenda, hobbista, curso, revenda' },
+    motivo: { type: 'string', description: 'Uma ou duas frases justificando a classificação' },
+    abordagem: { type: 'string', description: 'Mensagem curta de Direct (até 350 caracteres), pessoal, citando algo do perfil, sem parecer spam, terminando com uma pergunta' },
+  },
+  required: ['classificacao', 'score', 'segmento', 'motivo', 'abordagem'],
+  additionalProperties: false,
+};
+
+function textoResposta(resp) {
+  return (resp.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
+async function classificarLead(lead) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  let posts = [];
+  try { posts = typeof lead.posts_recentes === 'string' ? JSON.parse(lead.posts_recentes) : (lead.posts_recentes || []); } catch { posts = []; }
+  const entrada = {
+    username: lead.username,
+    nome: lead.nome || null,
+    biografia: lead.biografia || null,
+    site: lead.site || null,
+    seguidores: lead.seguidores ?? null,
+    posts_publicados: lead.midias ?? null,
+    conta_profissional: lead.eh_business === 1 ? 'sim' : lead.eh_business === 0 ? 'não' : 'desconhecido',
+    origem: lead.origem,
+    origem_detalhe: lead.origem_detalhe || null,
+    legendas_recentes: posts.slice(0, 8).map((p) => String(p.caption || p.legenda || '').slice(0, 300)).filter(Boolean),
+    score_por_palavras_chave: lead.score,
+  };
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 2048,
+    system: SISTEMA,
+    output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_LEAD } },
+    messages: [{
+      role: 'user',
+      content: 'Avalie este perfil do Instagram como potencial cliente do WilPrintFlow e responda no formato pedido.\n\n'
+        + JSON.stringify(entrada, null, 2),
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou avaliar este perfil.');
+  const json = JSON.parse(textoResposta(resp));
+  return { ...json, modelo: resp.model, uso: resp.usage };
+}
+
+// Fatos do produto que a IA pode afirmar (nada além disto)
+const FATOS_PRODUTO = `O WilPrintFlow é um sistema online de gestão e precificação para quem imprime em 3D. O que ele faz:
+- cadastro de impressoras com custo por hora (desgaste: valor ÷ vida útil em horas + manutenção) e energia (potência × tarifa × horas);
+- cadastro de filamentos/resinas; cada pedido vira orçamento com custo real por peça e por lote (material, energia, hora-máquina, refugo) e margem;
+- fila de produção por impressora com prazo e status; pedidos organizados (sem WhatsApp/planilha/post-it);
+- teste grátis em wilprintflowapp.online. Ainda NÃO entra automático: tempo de modelagem/preparo do arquivo. Não prometa preço, prazo de suporte nem integrações.`;
+
+const REGRAS_DM = `Regras da primeira mensagem (abordagem):
+- voz da marca ("somos o WilPrintFlow"), assinada "— Isaac" no fim;
+- 350 a 550 caracteres; cite algo ESPECÍFICO e verdadeiro do perfil/post informado (nunca invente detalhes);
+- uma dor concreta ligada ao que a pessoa faz (custo real, hora-máquina, refugo, pedidos/fila), em tom de quem entende a rotina, sem bajulação;
+- se um vídeo for informado no contexto, cite-o pelo tema em uma frase ("publicamos um vídeo curto sobre isso…"), SEM link;
+- nenhum link, nenhum preço, nenhuma promessa fora dos fatos do produto; termine com UMA pergunta aberta sobre como a pessoa faz hoje;
+- português do Brasil natural, sem emojis em excesso (no máximo um).`;
+
+async function mensagemAbordagem(lead, contexto = '') {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 1024,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${REGRAS_DM}`,
+    output_config: { effort: config.ia.effort },
+    messages: [{
+      role: 'user',
+      content: `Escreva UMA mensagem de Direct para @${lead.username} (${lead.nome || 'sem nome'}).\n`
+        + `Bio: ${lead.biografia || '-'}\nSeguidores: ${lead.seguidores ?? '-'}\nSegmento: ${lead.ia_segmento || '-'}\nStatus atual no funil: ${lead.status}\n`
+        + (contexto ? `Contexto extra: ${contexto}\n` : '')
+        + 'Responda apenas com a mensagem, sem título nem comentários.',
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou escrever a mensagem.');
+  return textoResposta(resp).trim();
+}
+
+// Supervisor: avalia um texto (abordagem ou réplica) com contexto separado de quem escreveu.
+// Devolve { aprovado, motivo, problemas[], sugestao } — o chamador decide reescrever ou descartar.
+const ESQUEMA_SUPERVISAO = {
+  type: 'object',
+  properties: {
+    aprovado: { type: 'boolean' },
+    lead_e_cliente: { type: 'boolean', description: 'O perfil descrito é mesmo alguém que imprime em 3D e vende (não fornecedor, curso, influenciador, hobby, outro ramo)?' },
+    problemas: { type: 'array', items: { type: 'string' }, description: 'Lista objetiva do que está errado (vazia se aprovado)' },
+    motivo: { type: 'string', description: 'Uma frase resumindo a decisão' },
+    sugestao: { type: 'string', description: 'Se reprovado, instrução curta para o redator corrigir (não reescreva a mensagem)' },
+  },
+  required: ['aprovado', 'lead_e_cliente', 'problemas', 'motivo', 'sugestao'],
+  additionalProperties: false,
+};
+async function supervisionar({ tipo, texto, lead, contexto = '', historico = [] }) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const criterios = tipo === 'resposta'
+    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
+    : `Critérios para ABORDAGEM (primeira DM): ${REGRAS_DM}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 1024,
+    system: `Você é o SUPERVISOR de qualidade das mensagens de prospecção do WilPrintFlow. Você não escreveu o texto; avalie com rigor e sem simpatia pelo redator. Aprove só o que passaria por uma mensagem escrita por um vendedor humano atencioso.\n\n${FATOS_PRODUTO}`,
+    output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_SUPERVISAO } },
+    messages: [{
+      role: 'user',
+      content: `${criterios}\n\nPERFIL DO LEAD:\n${JSON.stringify({ username: lead.username, nome: lead.nome, bio: lead.biografia, seguidores: lead.seguidores, conta_profissional: lead.eh_business === 1, origem: lead.origem, post_ou_contexto: contexto }, null, 1)}\n`
+        + (historico.length ? `\nCONVERSA ATÉ AQUI:\n${historico.map((m) => `${m.lado === 'nos' ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n')}\n` : '')
+        + `\nTEXTO A AVALIAR:\n"""${texto}"""`,
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou supervisionar.');
+  return JSON.parse(textoResposta(resp));
+}
+
+// Sugere a próxima resposta numa conversa do Direct, como vendedor consultivo
+async function responderConversa(conversa, mensagens, lead) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const historico = (mensagens || []).slice(-12).map((m) => `${m.minha ? 'EU (WilPrintFlow)' : `LEAD (@${conversa.participante_username || '?'})`}: ${m.texto}`).join('\n');
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 1024,
+    system: SISTEMA,
+    output_config: { effort: config.ia.effort },
+    messages: [{
+      role: 'user',
+      content: 'Você é o vendedor do WilPrintFlow respondendo no Direct do Instagram. Escreva APENAS a próxima mensagem minha, curta (até 400 caracteres), '
+        + 'humana, sem parecer robô, avançando a venda: entenda a operação (quantas impressoras, como controla pedidos), mostre a dor que resolvemos e '
+        + 'conduza para o teste grátis em wilprintflow.com.br ou para uma chamada de 15 minutos. Termine com uma pergunta.\n\n'
+        + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`,
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou responder esta conversa.');
+  return textoResposta(resp).trim();
+}
+
+async function resumoExecutivo(relatorio) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 2048,
+    system: SISTEMA,
+    output_config: { effort: config.ia.effort },
+    messages: [{
+      role: 'user',
+      content: 'Com base neste relatório (JSON) do Instagram do WilPrintFlow, escreva uma leitura executiva em até 8 linhas: '
+        + 'o que avançou na audiência, o que travou, quais leads merecem contato hoje e a próxima ação. Sem cabeçalhos.\n\n'
+        + JSON.stringify(relatorio),
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou gerar o resumo.');
+  return textoResposta(resp).trim();
+}
+
+// Supervisor visual do quadro inicial de um Reel (antes de gastar créditos no vídeo)
+const ESQUEMA_QUADRO = {
+  type: 'object',
+  properties: {
+    aprovado: { type: 'boolean' },
+    nota: { type: 'integer', description: 'Qualidade geral como peça de marketing, inteiro de 0 a 10' },
+    problemas: { type: 'array', items: { type: 'string' } },
+    sugestao: { type: 'string', description: 'Instrução curta para regenerar o quadro (o que mudar no prompt); vazia se aprovado' },
+    descricao: { type: 'string', description: 'Uma frase descrevendo o que a imagem mostra' },
+  },
+  required: ['aprovado', 'nota', 'problemas', 'sugestao', 'descricao'],
+  additionalProperties: false,
+};
+async function supervisionarQuadro({ imagemUrl, promptOriginal, tema, versaoClara = false }) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const criterios = `Critérios (todos precisam passar):
+1. Paleta da marca: laranja como cor de destaque, preto e branco como base${versaoClara ? ' (versão CLARA: fundo branco/cinza-claro)' : ' (versão escura permitida)'}; sem outras cores dominantes.
+2. Faixa preta no rodapé com "WilPrintFlow" legível e grafado corretamente (dois L, um P maiúsculo, um F maiúsculo).
+3. Qualquer texto visível em português do Brasil, legível e sem letras inventadas; nada em inglês.
+4. Sem elementos sobrepostos ou cortados de forma estranha, sem mãos/objetos deformados evidentes, sem marca d'água.
+5. A cena corresponde ao tema pedido ("${tema}") e ao prompt; o objeto principal é uma peça impressa em 3D reconhecível.
+6. Formato vertical 9:16 (retrato) e composição que funciona como primeiro quadro de um Reel.
+Critério "uau" (subjetivo, só desempata): a imagem chamaria atenção no feed? Reprove só por falhas objetivas (1–6); use a nota para o subjetivo.`;
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 1024,
+    system: 'Você é o supervisor visual de criativos do WilPrintFlow (SaaS de precificação e gestão para quem imprime em 3D). Avalie a imagem com rigor e responda no formato pedido.',
+    output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_QUADRO } },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'url', url: imagemUrl } },
+        { type: 'text', text: `${criterios}\n\nPROMPT USADO PARA GERAR:\n${promptOriginal}` },
+      ],
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou avaliar a imagem.');
+  return JSON.parse(textoResposta(resp));
+}
+
+// ---------------------------------------------------------------
+// Chamada genérica com saída JSON validada por esquema (usada pelos nós do grafo)
+// ---------------------------------------------------------------
+async function gerarJson({ system, prompt, schema, maxTokens = 4096, effort }) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo, max_tokens: maxTokens, system,
+    output_config: { effort: effort || config.ia.effort, format: { type: 'json_schema', schema } },
+    messages: [{ role: 'user', content: prompt }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou a tarefa.');
+  return JSON.parse(textoResposta(resp));
+}
+
+// Redator de roteiro de Reel (trabalhador) e seu supervisor (contexto separado)
+const IDENTIDADE_VIDEO = `Identidade visual do WilPrintFlow: paleta estritamente laranja (destaque), preto e branco; faixa preta no rodapé com a marca "WilPrintFlow" em laranja, legível; todo texto visível em português do Brasil; formato vertical 9:16; a cena sempre mostra uma peça impressa em 3D reconhecível e, de preferência, uma impressora 3D. Nada de texto grande dentro do vídeo (a IA não garante letras): a mensagem vai na legenda.`;
+const ESQUEMA_ROTEIRO = {
+  type: 'object',
+  properties: {
+    tema: { type: 'string', description: 'Título curto do Reel, ex.: "Pedido no post-it"' },
+    gancho: { type: 'string', description: 'Frase-gancho em 1–2 linhas, literal como o público fala' },
+    versao_clara: { type: 'boolean', description: 'true = cena clara (fundo branco/cinza), false = escura' },
+    prompt_imagem: { type: 'string', description: 'Prompt em INGLÊS para o quadro inicial 9:16 fotorrealista, descrevendo a cena, luz, paleta laranja/preto/branco, textos visíveis em português, e a faixa preta no rodapé com "WilPrintFlow" em laranja' },
+    prompt_video: { type: 'string', description: 'Prompt em INGLÊS do movimento de câmera/cena para animar o quadro (plano único, sem cortes, faixa do rodapé parada). Fala: nenhuma ou UMA só, de até 6 palavras, dita devagar, com a mesma frase escrita na tela; descreva a voz (ex.: "clear slow Brazilian Portuguese, one short line"). SEMPRE peça música de fundo instrumental suave do início ao fim (ex.: "soft instrumental background music throughout, no vocals"), junto do som ambiente' },
+    legenda_instagram: { type: 'string', description: 'Legenda completa: gancho, contexto em 1–2 frases, lista de 3–5 itens com emoji, frase de fechamento, CTA "Teste grátis no link da bio", hashtags (#impressao3d #impressora3d #printfarm #3dprintingbrasil #maker3d + 1–2 do tema). Até 900 caracteres' },
+    titulo_tiktok: { type: 'string', description: 'Gancho + 2–3 hashtags, NO MÁXIMO 150 caracteres' },
+    clima_musica: { type: 'string', enum: ['calmo', 'tenso', 'energico'] },
+    justificativa: { type: 'string', description: 'Uma frase: por que essa cena traduz a dor' },
+  },
+  required: ['tema', 'gancho', 'versao_clara', 'prompt_imagem', 'prompt_video', 'legenda_instagram', 'titulo_tiktok', 'clima_musica', 'justificativa'],
+  additionalProperties: false,
+};
+async function redigirRoteiro({ dor, reelsAnteriores = [], correcao = '', extra = '', duracaoSeg = null }) {
+  const duracao = duracaoSeg ? `${duracaoSeg} s` : '5–10 s';
+  return gerarJson({
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}\nVocê é o roteirista dos Reels do WilPrintFlow: vídeos de ${duracao}, uma dor por vídeo, cena concreta que quem imprime em 3D reconhece na hora.
+FALA: o áudio destes modelos só sai claro com pouquíssimo texto falado. No máximo UMA fala por vídeo, de até 6 palavras, dita devagar por UM personagem, e a MESMA frase tem de aparecer escrita na tela (legenda curta). Nada de diálogo entre dois personagens, nada de duas falas seguidas. Sem fala é sempre uma opção melhor do que fala corrida: prefira som ambiente (impressora, bancada) e o texto na tela contando a piada.
+MÚSICA: todo prompt_video pede música de fundo instrumental suave do início ao fim, sem voz, junto do som ambiente — vídeo sem música soa vazio (ordem do Isaac, 18/09/2026).`,
+    prompt: `Escreva o roteiro de UM Reel sobre esta dor do público:\n${JSON.stringify(dor, null, 1)}\n\n`
+      + (reelsAnteriores.length ? `Reels já publicados (não repita cena nem gancho): ${reelsAnteriores.map((r) => `"${r.frase}"`).join('; ')}\n` : '')
+      + (extra ? `\n${extra}\n` : '')
+      + (duracaoSeg ? `\nO vídeo terá ${duracaoSeg} segundos: o prompt_video deve descrever um plano contínuo com 2 ou 3 momentos de movimento/ação que preencham esse tempo, sem cortes.\n` : '')
+      + (correcao ? `\nO supervisor reprovou a versão anterior. Corrija: ${correcao}\n` : '')
+      + '\nRegras: gancho com a frase que o público usa nas buscas; cena única e física (bancada, peça, impressora, celular, balança, post-its…); legenda com a estrutura pedida e o CTA do teste grátis; título do TikTok ≤ 150 caracteres. Responda no formato pedido.',
+    schema: ESQUEMA_ROTEIRO,
+  });
+}
+const ESQUEMA_SUPERVISAO_ROTEIRO = {
+  type: 'object',
+  properties: {
+    aprovado: { type: 'boolean' },
+    nota: { type: 'integer', minimum: 0, maximum: 10 },
+    problemas: { type: 'array', items: { type: 'string' } },
+    sugestao: { type: 'string' },
+  },
+  required: ['aprovado', 'nota', 'problemas', 'sugestao'],
+  additionalProperties: false,
+};
+async function supervisionarRoteiro({ roteiro, dor, reelsAnteriores = [] }) {
+  return gerarJson({
+    system: `Você é o SUPERVISOR de roteiros de Reels do WilPrintFlow. Não escreveu o roteiro; avalie com rigor.\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}`,
+    prompt: `Critérios (todos precisam passar):
+1. O gancho traduz a DOR informada com a linguagem do público (não genérico, não slogan de empresa).
+2. A cena é física, concreta e filmável em um plano único; mostra peça impressa em 3D; combina com a dor.
+3. prompt_imagem em inglês, com paleta laranja/preto/branco, faixa preta "WilPrintFlow" no rodapé, textos visíveis em português; prompt_video sem cortes, com música de fundo instrumental suave pedida explicitamente; no máximo UMA fala de até 6 palavras, dita devagar, com a mesma frase escrita na tela (reprove diálogo entre personagens ou duas ou mais falas: o áudio sai embolado).
+4. Legenda: começa pelo gancho, tem lista de 3–5 itens, fechamento, CTA "Teste grátis no link da bio" e hashtags; afirma só fatos do produto (nada inventado); ≤ 900 caracteres.
+5. titulo_tiktok ≤ 150 caracteres contando hashtags.
+6. Não repete cena/gancho de Reels anteriores.
+Nota 0–10 pelo potencial de o público se reconhecer na cena (só desempate; reprove apenas por falha objetiva).
+
+DOR:\n${JSON.stringify(dor, null, 1)}\n\nREELS ANTERIORES: ${reelsAnteriores.map((r) => `"${r.frase}"`).join('; ') || 'nenhum'}\n\nROTEIRO A AVALIAR:\n${JSON.stringify(roteiro, null, 1)}`,
+    schema: ESQUEMA_SUPERVISAO_ROTEIRO,
+  });
+}
+
+module.exports = { disponivel, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };

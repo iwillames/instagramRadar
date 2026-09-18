@@ -1,0 +1,219 @@
+'use strict';
+// ============================================================
+// Vídeo diário do piloto automático (pedido do Isaac, 17/09/2026)
+//  1. atualiza as métricas e escolhe o Reel publicado com mais visualizações nos últimos 30 dias
+//  2. a IA escreve um roteiro NOVO na mesma pegada (mesma dor, mesmo estilo, cena diferente) — com supervisor
+//  3. gera o vídeo de 10 a 15 s (teste; padrão Kling 3.0 Pro 10 s com som)
+//  4. agenda o Instagram no horário fixo e, assim que sair, publica no TikTok
+//  5. manda a prévia no Telegram com botão para cancelar antes do horário, e confirma os links no fim
+// Só roda com o piloto automático ligado (modo autônomo + video_diario = 1).
+// ============================================================
+const { db, agora, obterConfig, definirConfig } = require('./db');
+const orcamento = require('./orcamento');
+
+let d = null; // dependências injetadas pelo servidor
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const hojeLocal = () => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const hm = (s) => { const [h, m] = String(s || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const minutosAgora = () => { const x = new Date(); return x.getHours() * 60 + x.getMinutes(); };
+const log = (nivel, texto) => { try { d.agente.registrar(nivel, 'video_diario', texto); } catch { console.log('[video_diario]', texto); } };
+const avisar = (texto, opcoes) => { try { return d.telegram.enviar(texto, opcoes).catch(() => {}); } catch { return null; } };
+let emExecucao = false;
+
+// Reel campeão de visualizações (publicado há pelo menos 24 h, para comparar com justiça)
+function temaCampeao() {
+  const desde = new Date(Date.now() - 30 * 86400000).toISOString();
+  const maduro = new Date(Date.now() - 24 * 3600000).toISOString();
+  // Visualizações somadas das duas redes (TikTok lido pela extensão; sem coleta conta 0)
+  const r = db.prepare(`SELECT p.id AS pub_id, p.legenda, p.permalink, p.publicado_em, (COALESCE(m.visualizacoes, 0) + COALESCE(p.tiktok_views, 0)) AS visualizacoes, m.visualizacoes AS visualizacoes_instagram, p.tiktok_views AS visualizacoes_tiktok, m.alcance,
+      v.id AS video_id, v.tema, v.prompt_imagem, v.prompt_video,
+      (SELECT dor_chave FROM reels_catalogo rc WHERE rc.publicacao_id = p.id OR rc.video_id = v.id OR rc.permalink = p.permalink LIMIT 1) AS dor_chave
+    FROM publicacoes p JOIN midias m ON m.id = p.media_id LEFT JOIN videos v ON v.publicacao_id = p.id
+    WHERE p.tipo = 'REELS' AND p.status = 'PUBLICADO' AND p.publicado_em >= ? AND p.publicado_em <= ? AND m.visualizacoes IS NOT NULL
+    ORDER BY (COALESCE(m.visualizacoes, 0) + COALESCE(p.tiktok_views, 0)) DESC LIMIT 1`).get(desde, maduro);
+  return r || null;
+}
+
+function dorDoCampeao(c) {
+  const dores = d.fabrica.listarDores();
+  const achada = c.dor_chave ? dores.find((x) => x.chave === c.dor_chave) : null;
+  if (achada) return achada;
+  const gancho = String(c.legenda || c.tema || '').split('\n').find((l) => l.trim()) || c.tema || 'Reel campeão';
+  return { chave: `campeao-${c.pub_id}`, titulo: String(c.tema || gancho).slice(0, 120), frase: gancho.slice(0, 300), evidencias: `Reel #${c.pub_id} com ${c.visualizacoes} visualizações`, resolve_com: null, segmentos: ['geral'] };
+}
+
+function horarioPublicacao(cfg) {
+  const alvo = new Date(); const min = hm(cfg.video_diario_publicar);
+  alvo.setHours(Math.floor(min / 60), min % 60, 0, 0);
+  if (alvo.getTime() < Date.now() + 5 * 60000) return new Date(Date.now() + 5 * 60000); // passou do horário: sai em 5 min
+  return alvo;
+}
+
+async function executar({ forcar = false } = {}) {
+  const cfg = d.agente.obterCfg();
+  const hoje = hojeLocal();
+  if (emExecucao) return { pulado: 'já em execução' };
+  if (obterConfig('video_diario_ultimo') === hoje) return { pulado: 'vídeo de hoje já foi feito' };
+  const chaveTent = `video_diario_tentativas_${hoje}`;
+  const tentativas = Number(obterConfig(chaveTent) || 0);
+  if (!forcar) {
+    if (cfg.modo !== 'autonomo' || Number(cfg.video_diario) !== 1) return { pulado: 'piloto ou vídeo diário desligado' };
+    const agoraMin = minutosAgora();
+    if (agoraMin < hm(cfg.video_diario_hora) || agoraMin > hm(cfg.video_diario_publicar) + 120) return { pulado: 'fora do horário do vídeo diário' };
+    // falhou antes de gerar o vídeo? tenta de novo no máximo 3 vezes, com 30 min entre tentativas
+    const ultimaTent = Date.parse(obterConfig('video_diario_ultima_tentativa') || 0) || 0;
+    if (tentativas >= 3) return { pulado: '3 tentativas hoje; fica para amanhã' };
+    if (Date.now() - ultimaTent < 30 * 60000) return { pulado: 'aguardando 30 min para tentar de novo' };
+  }
+  emExecucao = true;
+  definirConfig(chaveTent, String(tentativas + 1));
+  definirConfig('video_diario_ultima_tentativa', agora());
+  try {
+    if (!d.ia.disponivel()) throw new Error('IA indisponível');
+    if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
+    const modelo = cfg.video_diario_modelo || 'kling3_0_10s';
+    const m = d.hfMcp.modeloVideo(modelo);
+    const duracao = Number((m.params && m.params.duration) || 10);
+
+    // 1) métricas frescas e tema campeão
+    try { await d.coleta.coletarConta(); } catch (e) { log('aviso', `Não consegui atualizar as métricas antes de escolher o tema: ${e.message}`); }
+    const campeao = temaCampeao();
+    if (!campeao) throw new Error('nenhum Reel com visualizações nos últimos 30 dias para usar de referência');
+    const dor = dorDoCampeao(campeao);
+
+    // 2) créditos
+    let saldo = null; let custo = null;
+    try { saldo = (await d.hfMcp.saldo()).creditos; } catch { saldo = null; }
+    try { const [img, vid] = await Promise.all([d.hfMcp.custo('generate_image', { model: d.hfMcp.MODELO_IMAGEM, prompt: 'preflight', aspect_ratio: '9:16', quality: 'high' }), d.hfMcp.custo('generate_video', { model: m.modeloId || m.id, prompt: 'preflight', aspect_ratio: '9:16', ...m.params })]); custo = (img.creditos || 0) + (vid.creditos || 0); } catch { custo = null; }
+    // Teto do mês: o vídeo diário tem reserva própria até a renovação (src/orcamento.js)
+    const orc = await orcamento.checar(d.hfMcp, custo ?? 0, { ehDiario: true });
+    if (!orc.ok) { log('aviso', `Vídeo diário adiado pelo orçamento: ${orc.motivo}`); avisar(`💳 <b>Vídeo diário adiado</b>
+${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
+    log('info', `Tema campeão: "${campeao.tema || dor.titulo}" com ${campeao.visualizacoes} visualizações (${campeao.permalink}); gerando vídeo de ${duracao} s com ${modelo} (${custo ?? '?'} créditos)`);
+    avisar(`🎬 <b>Vídeo diário</b> começou\nTema campeão: <b>${esc(campeao.tema || dor.titulo)}</b> · ${campeao.visualizacoes} visualizações\nNovo vídeo de ${duracao} s na mesma pegada · ${custo ?? '?'} créditos (saldo ${saldo ?? '?'})`);
+
+    // 3) roteiro na mesma pegada, com supervisor (até 2 rodadas)
+    const reelsAnteriores = d.fabrica.listarReels();
+    const extra = `MESMA PEGADA do Reel que mais deu visualização (${campeao.visualizacoes} views): mantenha a mesma dor, o mesmo tom e o mesmo estilo visual, mas crie uma CENA NOVA e um gancho diferente.\nSe o campeão tinha diálogo, NÃO copie isso: vale a regra de fala (no máximo uma fala curta, ou nenhuma).\nLegenda do campeão: ${String(campeao.legenda || '').slice(0, 700)}\n${campeao.prompt_imagem ? `Prompt de imagem do campeão (referência de estilo): ${String(campeao.prompt_imagem).slice(0, 700)}` : ''}\n${campeao.prompt_video ? `Prompt de vídeo do campeão (referência de ritmo): ${String(campeao.prompt_video).slice(0, 400)}` : ''}`;
+    let roteiro = null; let correcao = '';
+    for (let rodada = 1; rodada <= 2; rodada++) {
+      roteiro = await d.ia.redigirRoteiro({ dor, reelsAnteriores, correcao, extra, duracaoSeg: duracao });
+      if (String(roteiro.titulo_tiktok || '').length > 150) roteiro.titulo_tiktok = String(roteiro.titulo_tiktok).slice(0, 150);
+      let v = null;
+      try { v = await d.ia.supervisionarRoteiro({ roteiro, dor, reelsAnteriores }); } catch { v = { aprovado: true }; }
+      if (v.aprovado) break;
+      correcao = [v.sugestao, ...(v.problemas || [])].filter(Boolean).join('; ');
+      log('aviso', `Supervisor reprovou o roteiro (rodada ${rodada}): ${correcao.slice(0, 200)}`);
+    }
+
+    // 4) vídeo — a partir daqui gasta crédito: marca o dia como feito para nunca gerar dois
+    definirConfig('video_diario_ultimo', hoje);
+    const videoId = d.criarVideo({ tema: `Diário · ${roteiro.tema}`, prompt_imagem: `${roteiro.prompt_imagem}${roteiro.versao_clara ? ' LIGHT version: white/light-grey background, orange accents.' : ''}`, prompt_video: roteiro.prompt_video, modelo });
+    const inicio = Date.now(); let video = null;
+    while (Date.now() - inicio < 35 * 60000) {
+      await dormir(20000);
+      video = d.obterVideo(videoId);
+      if (video && video.status !== 'GERANDO') break;
+    }
+    orcamento.registrarGasto(custo ?? 0);
+    if (!video || video.status !== 'PRONTO') throw new Error(`vídeo #${videoId} não ficou pronto (${video ? `${video.status}: ${video.erro || ''}` : 'tempo esgotado'})`);
+
+    // 5) agenda o Instagram e marca para o TikTok logo depois
+    const quando = horarioPublicacao(cfg);
+    const pub = await d.publicarReelNosDois(videoId, { legenda: roteiro.legenda_instagram, titulo_tiktok: roteiro.titulo_tiktok, agendar_para: quando.toISOString(), publicar_agora: false });
+    db.prepare('UPDATE publicacoes SET tiktok_titulo=? WHERE id=?').run(roteiro.titulo_tiktok, pub.id);
+    definirConfig(`video_diario_pub_${hoje}`, String(pub.id));
+    db.prepare('INSERT OR REPLACE INTO reels_catalogo(chave, dor_chave, permalink, tiktok_publish_id, dor, frase, segmentos, video_id, publicacao_id, criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(`diario-${videoId}`, dor.chave, null, null, dor.titulo, String(roteiro.gancho || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\.$/, ''), JSON.stringify(dor.segmentos || ['geral']), videoId, pub.id, agora());
+    log('info', `Vídeo diário #${videoId} pronto e agendado (publicação #${pub.id}) para ${quando.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} no Instagram; TikTok em seguida`);
+    const legendaPrevia = `🎬 <b>Vídeo diário pronto</b> · ${esc(roteiro.tema)}\nSai às <b>${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> no Instagram e em seguida no TikTok.\n\n${esc(String(roteiro.legenda_instagram || '').slice(0, 600))}`;
+    try { await d.telegram.enviarMidia('video', video.video_url, legendaPrevia.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar a publicação de hoje', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
+    return { ok: true, video: videoId, publicacao: pub.id, horario: quando.toISOString() };
+  } catch (e) {
+    log('erro', `Vídeo diário falhou: ${e.message}`);
+    return { erro: e.message };
+  } finally { emExecucao = false; }
+}
+
+// Depois que o Instagram publica o vídeo diário, leva ao TikTok e confirma os dois links
+async function levarAoTikTok() {
+  const pubs = db.prepare(`SELECT p.* FROM publicacoes p WHERE p.status = 'PUBLICADO' AND p.tiktok_status IS NULL AND p.video_url IS NOT NULL
+      AND p.id IN (SELECT CAST(valor AS INTEGER) FROM config WHERE chave LIKE 'video_diario_pub_%') LIMIT 2`).all();
+  for (const p of pubs) {
+    const titulo = String(p.tiktok_titulo || String(p.legenda || '').split('\n').filter(Boolean)[0] || '').slice(0, d.hfMcp.TIKTOK_TITULO_MAX);
+    try {
+      db.prepare("UPDATE publicacoes SET tiktok_status='PUBLICANDO', atualizado_em=? WHERE id=?").run(agora(), p.id);
+      const t = await d.hfMcp.tiktokPublicarVideo({ videoUrl: p.video_url, titulo, musica: 'auto', clima: 'calmo' });
+      db.prepare('UPDATE publicacoes SET tiktok_publish_id=?, tiktok_status=?, tiktok_titulo=?, tiktok_musica=?, tiktok_em=?, tiktok_erro=NULL, atualizado_em=? WHERE id=?').run(t.publish_id, t.status, titulo, t.musica, agora(), agora(), p.id);
+      log('info', `Vídeo diário (publicação #${p.id}) publicado nos dois: Instagram ${p.permalink} · TikTok ${t.status}`);
+      avisar(`✅ <b>Vídeo diário publicado nas duas redes</b>\n📸 Instagram: ${esc(p.permalink || 'publicado')}\n🎵 TikTok: ${esc(t.status)}${t.musica ? ` · ♪ ${esc(t.musica)}` : ''}`);
+    } catch (e) {
+      db.prepare("UPDATE publicacoes SET tiktok_status='ERRO', tiktok_erro=?, atualizado_em=? WHERE id=?").run(String(e.message).slice(0, 300), agora(), p.id);
+      log('erro', `Vídeo diário (publicação #${p.id}) saiu no Instagram mas falhou no TikTok: ${e.message}`);
+    }
+  }
+}
+
+function estado() {
+  const cfg = d.agente.obterCfg();
+  const hoje = hojeLocal();
+  const pubId = obterConfig(`video_diario_pub_${hoje}`);
+  return {
+    ligado: cfg.modo === 'autonomo' && Number(cfg.video_diario) === 1,
+    hora_geracao: cfg.video_diario_hora, hora_publicacao: cfg.video_diario_publicar, modelo: cfg.video_diario_modelo,
+    feito_hoje: obterConfig('video_diario_ultimo') === hoje, em_execucao: emExecucao,
+    publicacao_hoje: pubId ? d.obterPublicacao(pubId) : null,
+    campeao: temaCampeao(),
+  };
+}
+
+function registrarTelegram() {
+  const tg = d.telegram;
+  if (!tg || !tg.registrarComando) return;
+  tg.registrarComando('orcamento', async ({ chatId }) => {
+    const e = await orcamento.estado(d.hfMcp);
+    const linhas = [
+      '💳 <b>Orçamento de créditos</b>',
+      `Saldo: <b>${e.saldo ?? '?'}</b> · renova dia ${e.dia_renovacao} (faltam ${e.dias_ate_renovacao} dias)`,
+      `Média para fechar o mês: <b>${e.media_por_dia ?? '?'}</b>/dia`,
+      `Reservado para os vídeos diários: ${e.reservado_para_diarios} (${e.custo_diario} × ${e.dias_ate_renovacao - 1})`,
+      `Livre para extras hoje: <b>${e.disponivel_hoje ?? '?'}</b> (reserva mínima ${e.reserva_minima})`,
+      `Gasto de hoje: ${orcamento.gastoHoje()}`,
+    ];
+    return d.telegram.enviar(linhas.join('\n'), { chatId });
+  }, { ajuda: 'saldo, teto do dia e quanto falta para a renovação', secao: 'Criar conteúdo' });
+
+  tg.registrarComando('video_diario', async ({ chatId }) => {
+    const e = estado();
+    const c = e.campeao;
+    const p = e.publicacao_hoje;
+    return tg.enviar([
+      '🎬 <b>Vídeo diário</b>',
+      `Situação: ${e.ligado ? '🟢 ligado no piloto' : '⚪ desligado'} · gera às ${esc(e.hora_geracao)} e publica às ${esc(e.hora_publicacao)} · modelo ${esc(e.modelo)}`,
+      c ? `Tema campeão agora: <b>${esc(c.tema || String(c.legenda || '').split('\n')[0])}</b> · ${c.visualizacoes} visualizações` : 'Ainda não há Reel com visualizações para usar de referência.',
+      e.em_execucao ? '⏳ Gerando agora…' : (e.feito_hoje ? `✅ Hoje já foi feito${p ? `: publicação #${p.id} · ${esc(p.status)}${p.permalink ? ` · ${esc(p.permalink)}` : ''}${p.tiktok_status ? ` · TikTok ${esc(p.tiktok_status)}` : ''}` : ''}` : '⏱ Hoje ainda não foi feito.'),
+      '',
+      'Gerar o de hoje agora: /video_diario_agora',
+    ].join('\n'), { chatId });
+  }, { ajuda: 'situação do vídeo diário do piloto', secao: 'Criar conteúdo' });
+  tg.registrarComando('video_diario_agora', async ({ chatId }) => {
+    if (obterConfig('video_diario_ultimo') === hojeLocal()) return tg.enviar('O vídeo diário de hoje já foi feito. Veja /video_diario.', { chatId });
+    const c = temaCampeao();
+    return tg.pedirConfirmacao(`🎬 Gerar agora o vídeo diário?\nTema campeão: <b>${esc(c ? (c.tema || String(c.legenda || '').split('\n')[0]) : '?')}</b>${c ? ` · ${c.visualizacoes} visualizações` : ''}\nVídeo de 10 s, publicado às ${esc(d.agente.obterCfg().video_diario_publicar)} no Instagram e depois no TikTok (se já passou do horário, sai em 5 min).`, async () => {
+      tg.enviar('▶️ Vídeo diário iniciado. Te mando a prévia quando ficar pronto.', { chatId });
+      executar({ forcar: true }).then((r) => { if (r && r.erro) tg.enviar(`⚠️ Vídeo diário falhou: ${esc(r.erro)}`, { chatId }); });
+    }, { chatId, rotulo: 'Gerar agora' });
+  }, { ajuda: 'gera já o vídeo diário (com confirmação)', secao: 'Criar conteúdo' });
+}
+
+function iniciar(deps) {
+  d = deps;
+  registrarTelegram();
+  setInterval(() => {
+    executar().catch((e) => log('erro', `Vídeo diário: ${e.message}`));
+    levarAoTikTok().catch((e) => log('erro', `Vídeo diário (TikTok): ${e.message}`));
+  }, 60000).unref();
+}
+
+module.exports = { iniciar, executar, estado, temaCampeao };

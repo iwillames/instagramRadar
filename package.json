@@ -1,0 +1,22 @@
+{
+  "name": "instagram-radar-wilprintflow",
+  "version": "1.0.0",
+  "description": "Radar Instagram - acompanha a conta, monitora hashtags/interacoes e prospecta clientes (print farms e makers) para o WilPrintFlow via Instagram Graph API",
+  "type": "commonjs",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "coletar": "node scripts/coletar.js completa",
+    "demo": "node scripts/coletar.js demo"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "private": true,
+  "optionalDependencies": {
+    "@anthropic-ai/sdk": "^0.80.0"
+  },
+  "dependencies": {
+    "@higgsfield/client": "^0.2.1"
+  }
+}

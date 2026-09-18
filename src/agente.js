@@ -1,0 +1,1089 @@
+'use strict';
+// ============================================================
+// Agente de prospecção - roda sozinho dentro do Radar
+//
+// Três ciclos:
+//   prospectar : posts quentes das hashtags -> autor (pelo Chrome) -> lead
+//                -> enriquecimento (Graph API) -> qualificação -> abordagem
+//                -> fila de envios
+//   enviar     : manda as DMs da fila pelo Chrome dedicado, respeitando
+//                limite diário, intervalo aleatório e janela de horário
+//   monitorar  : lê o Direct, detecta respostas, marca RESPONDEU e redige
+//                a réplica (IA quando houver chave; senão, template)
+//
+// Modos: desligado | copiloto (fila aparece no painel e o Isaac aprova
+// com um clique; o agente envia) | autonomo (aprova e envia sozinho).
+// ============================================================
+const { db, agora, obterConfig, definirConfig } = require('./db');
+const leads = require('./leads');
+const coleta = require('./coleta');
+const ig = require('./instagram_api');
+const navegador = require('./navegador');
+const iaMod = require('./ia');
+const conteudo = require('./conteudo');
+const telegram = require('./telegram');
+
+const MODOS = ['desligado', 'copiloto', 'autonomo'];
+const PADROES = {
+  modo: 'copiloto', max_dia: 8, intervalo_min: 12, janela: '09:00-21:00',
+  prospectar_cada_min: 180, monitorar_cada_min: 20, max_fila: 10, responder_auto: 0,
+  dias_post: 14, conta: '', visivel: 1, followup_dias: 3,
+  seguir: 1, seguir_max_dia: 10, seguir_cada_min: 15,
+  // Aquecimento: curtir e comentar posts recentes de makers (leads) — ritmo humano, tetos baixos para conta pequena
+  engajar: 1, curtir_max_dia: 30, comentar_max_dia: 8, engajar_cada_min: 20,
+  // Seguir junto com o engajamento (quem a gente comenta ou curte passa a ser seguido, dentro do teto de seguir)
+  seguir_ao_engajar: 1,
+  // Responder comentários recebidos nos nossos posts (API oficial), puxando conversa.
+  // Começa DESLIGADO: é resposta pública em nome da marca, o Isaac liga pelo painel ou Telegram (/comentarios_on)
+  responder_comentarios: 0, responder_max_dia: 20, responder_cada_min: 20,
+  // Vídeo diário: tema com mais visualizações, mesma pegada, 10–15 s, Instagram + TikTok (teste desde 17/09)
+  video_diario: 0, video_diario_hora: '18:30', video_diario_publicar: '19:30', video_diario_modelo: 'kling3_0_10s',
+  // Linha "Negócio de impressão 3D" para o TikTok: ter/qui 12:30 e sáb 11:00, com aprovação no Telegram (18/09/2026)
+  tiktok_negocio: 0,
+};
+
+// Reels publicados (vídeos do produto) — usados como segundo toque e como gancho por segmento.
+// Lidos do banco (publicações REELS publicadas); este catálogo dá o tema/segmento de cada um.
+const CATALOGO_REELS = [
+  { chave: 'pagando', permalink: 'https://www.instagram.com/reel/DdSaynLGv5N/', dor: 'cobrar só o filamento e pagar pra trabalhar', frase: 'se você cobra só o filamento, está pagando pra trabalhar', segmentos: ['geral', 'lote', 'personalizado'] },
+  { chave: 'falha', permalink: 'https://www.instagram.com/reel/DdScTZpjCeA/', dor: 'a impressão que falha come o lucro de várias', frase: 'uma impressão que falha come o lucro de várias — e quase ninguém coloca isso no preço', segmentos: ['resina', 'geral'] },
+  { chave: 'hora', permalink: 'https://www.instagram.com/reel/DdSfFk0gkRd/', dor: 'hora-máquina: 80 g em 4 h ou em 16 h', frase: 'duas peças de 80 g, uma leva 4 horas e a outra 16 — cobrar por grama cobra igual as duas', segmentos: ['tecnico', 'geral'] },
+  { chave: 'postit', permalink: 'https://www.instagram.com/reel/DdSgdK8AvO1/', dor: 'pedido no post-it e no WhatsApp', frase: 'orçamento num arquivo, cliente no WhatsApp, pedido num post-it', segmentos: ['personalizado', 'lote', 'geral'] },
+  { chave: 'quantocobrar', permalink: 'https://www.instagram.com/reel/DdU22LWlLfe/', dor: 'quanto cobrar por uma impressão 3D', frase: 'quanto cobrar por uma impressão 3D — se a resposta é peso × preço do quilo, você ainda não sabe', segmentos: ['geral', 'personalizado', 'tecnico', 'lote', 'resina'] },
+];
+// Catálogo vivo: os Reels da fábrica (tabela reels_catalogo) entram junto com os fixos
+function catalogoReels() {
+  let extras = [];
+  try {
+    extras = db.prepare('SELECT chave, permalink, dor, frase, segmentos FROM reels_catalogo WHERE permalink IS NOT NULL ORDER BY criado_em DESC').all()
+      .map((r) => ({ ...r, segmentos: JSON.parse(r.segmentos || '["geral"]') }));
+  } catch { extras = []; }
+  const vistos = new Set(extras.map((r) => r.permalink));
+  return [...extras, ...CATALOGO_REELS.filter((r) => !vistos.has(r.permalink))];
+}
+function reelParaSegmento(seg, evitar = []) {
+  const todos = catalogoReels();
+  const ordem = todos.filter((r) => r.segmentos.includes(seg) && !evitar.includes(r.chave));
+  return ordem[0] || todos.find((r) => !evitar.includes(r.chave)) || todos[0];
+}
+
+function obterCfg() {
+  const c = { ...PADROES };
+  for (const k of Object.keys(PADROES)) {
+    const v = obterConfig(`agente_${k}`);
+    if (v !== null && v !== undefined && v !== '') c[k] = typeof PADROES[k] === 'number' ? Number(v) : String(v);
+  }
+  if (!MODOS.includes(c.modo)) c.modo = 'desligado';
+  return c;
+}
+// Piloto automático completo (decisão do Isaac, 17/09): ao ligar, além de DMs e réplicas,
+// liga curtir/comentar posts de makers, seguir (inclusive junto do engajamento) e responder
+// comentários dos nossos posts. Ao voltar para o copiloto, as ações públicas automáticas desligam.
+const ROTINA_PILOTO_LIGADO = { modo: 'autonomo', responder_auto: 1, engajar: 1, seguir: 1, seguir_ao_engajar: 1, responder_comentarios: 1, video_diario: 1, tiktok_negocio: 1 };
+const ROTINA_PILOTO_DESLIGADO = { modo: 'copiloto', responder_auto: 0, engajar: 0, responder_comentarios: 0, video_diario: 0, tiktok_negocio: 0 };
+function definirPiloto(ligar, origem = 'painel') {
+  const cfg = salvarCfg(ligar ? ROTINA_PILOTO_LIGADO : ROTINA_PILOTO_DESLIGADO, origem);
+  registrar('info', 'config', ligar
+    ? `Piloto automático LIGADO (${origem}): DMs, réplicas, curtir e comentar posts, seguir, responder comentários dos nossos posts e vídeo diário nas duas redes`
+    : `Piloto automático DESLIGADO (${origem}): copiloto; curtir, comentar e responder comentários pausados`);
+  return cfg;
+}
+
+// Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
+const CHAVES_RASTREADAS = ['modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
+function salvarCfg(novo, origem = 'painel') {
+  const antes = obterCfg();
+  for (const k of Object.keys(PADROES)) {
+    if (novo[k] === undefined) continue;
+    let v = novo[k];
+    if (k === 'modo' && !MODOS.includes(String(v))) throw new Error(`Modo inválido: ${v}`);
+    if (k === 'janela' && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(String(v))) throw new Error('Janela no formato HH:MM-HH:MM');
+    if (typeof PADROES[k] === 'number') { v = Number(v); if (!Number.isFinite(v) || v < 0) throw new Error(`Valor inválido em ${k}`); }
+    definirConfig(`agente_${k}`, v);
+  }
+  const depois = obterCfg();
+  const mudou = CHAVES_RASTREADAS.filter((k) => String(antes[k]) !== String(depois[k])).map((k) => `${k} ${antes[k]}→${depois[k]}`);
+  if (mudou.length) registrar('info', 'config', `Configuração alterada (${origem}): ${mudou.join(', ')}`);
+  return depois;
+}
+
+// ---------------------------------------------------------------
+// Log
+// ---------------------------------------------------------------
+function registrar(nivel, ciclo, texto) {
+  db.prepare('INSERT INTO agente_log(nivel, ciclo, texto, criado_em) VALUES(?,?,?,?)').run(nivel, ciclo, String(texto).slice(0, 500), agora());
+  db.prepare('DELETE FROM agente_log WHERE id NOT IN (SELECT id FROM agente_log ORDER BY id DESC LIMIT 400)').run();
+  try { telegram.aoRegistrarAgente(nivel, ciclo, texto); } catch { /* aviso no celular é opcional */ }
+  const fn = nivel === 'erro' ? console.error : console.log;
+  fn(`[agente:${ciclo}] ${texto}`);
+}
+function logRecente(limite = 60) {
+  return db.prepare('SELECT * FROM agente_log ORDER BY id DESC LIMIT ?').all(limite);
+}
+
+// ---------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------
+const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function dentroDaJanela(janela) {
+  const m = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/.exec(janela || '');
+  if (!m) return true;
+  const d = new Date();
+  const agoraMin = d.getHours() * 60 + d.getMinutes();
+  const ini = Number(m[1]) * 60 + Number(m[2]);
+  const fim = Number(m[3]) * 60 + Number(m[4]);
+  return ini <= fim ? (agoraMin >= ini && agoraMin <= fim) : (agoraMin >= ini || agoraMin <= fim);
+}
+function enviadosHoje() {
+  const ini = `${hojeLocal()}T00:00:00`;
+  // enviado_em é ISO UTC; compara pela data local convertendo o início do dia
+  const inicioUtc = new Date(`${ini}`).toISOString();
+  return db.prepare("SELECT COUNT(*) AS n FROM envios WHERE status='ENVIADO' AND enviado_em >= ?").get(inicioUtc).n;
+}
+function ultimoEnvio() {
+  const r = db.prepare("SELECT enviado_em FROM envios WHERE status='ENVIADO' ORDER BY enviado_em DESC LIMIT 1").get();
+  return r ? r.enviado_em : null;
+}
+function tamanhoFila() {
+  return db.prepare("SELECT status, COUNT(*) AS n FROM envios WHERE status IN ('PENDENTE','APROVADO') GROUP BY status").all()
+    .reduce((acc, r) => ({ ...acc, [r.status]: r.n }), { PENDENTE: 0, APROVADO: 0 });
+}
+const limpar = (t) => String(t || '').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/#\S+/g, '').replace(/\s+/g, ' ').trim();
+
+let contaCache = { username: null, em: 0 };
+// Conta errada no Chrome para o agente parado: avisar UMA vez (e a cada 2 h), não a cada ciclo (17/09: 38 avisos iguais em uma manhã)
+let contaErrada = { username: null, desde: null, ultimoAviso: 0 };
+const AVISO_CONTA_CADA = 2 * 60 * 60 * 1000;
+async function garantirNavegador(ciclo) {
+  const cfg = obterCfg();
+  await navegador.abrir({ visivel: cfg.visivel !== 0 });
+  if (Date.now() - contaCache.em > 5 * 60000 || !contaCache.username) {
+    contaCache = { username: await navegador.contaLogada(), em: Date.now() };
+  }
+  if (!contaCache.username) {
+    registrar('aviso', ciclo, 'Chrome do agente sem login no Instagram: entre na conta na janela aberta e tente de novo.');
+    return null;
+  }
+  if (cfg.conta && contaCache.username !== cfg.conta.replace(/^@/, '').toLowerCase()) {
+    const logada = contaCache.username;
+    const novo = contaErrada.username !== logada;
+    if (novo || Date.now() - contaErrada.ultimoAviso > AVISO_CONTA_CADA) {
+      const desde = novo ? agora() : contaErrada.desde;
+      contaErrada = { username: logada, desde, ultimoAviso: Date.now() };
+      const parado = novo ? '' : ` Parado desde ${new Date(desde).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`;
+      registrar('erro', ciclo, `AGENTE PARADO: o Chrome está logado em @${logada} e o agente trabalha com @${cfg.conta}. Troque a conta no Chrome; nada sai até lá.${parado}`);
+    }
+    return null;
+  }
+  if (contaErrada.username) {
+    const min = Math.round((Date.now() - Date.parse(contaErrada.desde)) / 60000);
+    registrar('info', ciclo, `Conta certa de volta (@${contaCache.username}): o agente voltou a trabalhar depois de ${min} min parado.`);
+    contaErrada = { username: null, desde: null, ultimoAviso: 0 };
+  }
+  return contaCache.username;
+}
+
+// ---------------------------------------------------------------
+// Geração de texto (IA quando houver chave; senão template na voz da marca)
+// ---------------------------------------------------------------
+function segmentoDe(texto) {
+  const t = leads.normalizar ? leads.normalizar(texto) : String(texto || '').toLowerCase();
+  if (/atacado|lote|revenda|feira|lojista/.test(t)) return 'lote';
+  if (/prototip|engenharia|tecnic|funcional|pecas? de reposicao/.test(t)) return 'tecnico';
+  if (/resina|pintad|pintura|miniatura|action figure|colecion/.test(t)) return 'resina';
+  if (/personaliz|encomenda|presente|lembranc|decora|sob medida/.test(t)) return 'personalizado';
+  return 'geral';
+}
+// Primeira frase da legenda, cortada em palavra inteira quando não há pontuação
+function ganchoDaLegenda(legenda) {
+  const l = limpar(legenda).replace(/["“”]/g, '');
+  if (!l) return '';
+  let frase = l.split(/(?<=[.!?…])\s+/)[0] || l;
+  if (frase.length > 110) { frase = frase.slice(0, 100); frase = frase.slice(0, frase.lastIndexOf(' ') > 40 ? frase.lastIndexOf(' ') : 100); }
+  frase = frase.replace(/[\s,;:\-–—]+$/, '');
+  return frase.length >= 15 ? frase : '';
+}
+const GANCHOS = {
+  lote: (h) => `${h} Produzir em lote é onde a margem some: um centavo errado por unidade vira prejuízo no pedido inteiro. Como vocês fecham o preço do lote hoje?`,
+  tecnico: (h) => `${h} Peça técnica sob medida tem cliente exigente e cada orçamento é diferente: o tempo de projeto e a hora-máquina entram no preço ou vão de brinde?`,
+  resina: (h) => `${h} Resina, pintura e acabamento à mão são horas de trabalho que raramente aparecem no preço. Hoje vocês orçam de cabeça ou têm um método?`,
+  personalizado: (h) => `${h} Peça personalizada é cada pedido um projeto: detalhe, prazo e custo próprios. Como vocês controlam hoje os pedidos e quanto sobra em cada peça?`,
+  geral: (h) => `${h} Quem vive de impressão 3D costuma descobrir tarde que filamento é só o começo do custo. Como vocês calculam hoje o custo real de cada peça?`,
+};
+const FECHOS = {
+  lote: 'Somos o WilPrintFlow, sistema feito pra quem vive de impressão 3D: custo real por peça e por lote (filamento, energia, hora-máquina, refugo), pedidos e fila de produção num painel só, sem planilha. Posso liberar um teste grátis pra rodar no próximo lote? — Isaac',
+  tecnico: 'Somos o WilPrintFlow, sistema pra quem vive de impressão 3D: custo real por peça (com projeto e hora-máquina), pedidos e fila de produção num painel só, sem planilha. Posso liberar um teste grátis pra rodar no próximo pedido? — Isaac',
+  resina: 'Somos o WilPrintFlow: calcula o custo por peça incluindo resina, máquina e mão de obra, e organiza a fila de encomendas, sem planilha. Posso liberar um teste grátis pra vocês rodarem numa peça real? — Isaac',
+  personalizado: 'Somos o WilPrintFlow, sistema pra quem vive de impressão 3D: pedidos organizados, fila de impressão e custo real por peça, sem planilha. Posso liberar um teste grátis pra rodar nas próximas encomendas? — Isaac',
+  geral: 'Somos o WilPrintFlow, sistema pra quem vive de impressão 3D: custo real por peça, pedidos organizados e fila de produção num painel só, sem planilha. Posso liberar um teste grátis pra vocês? — Isaac',
+};
+function saudacao(lead) {
+  const nome = limpar((lead.nome || '').split(/[|·•\-–—]/)[0]).replace(/\b(impress[aã]o|3d|studio|st[uú]dio|print|maker)\b/gi, '').trim();
+  const curto = nome && nome.length <= 24 ? nome : `@${lead.username}`;
+  return /^fala|^oi/i.test(curto) ? curto : `Oi, ${curto}!`;
+}
+function abordagemTemplate(lead, post) {
+  const legenda = limpar(post && post.legenda);
+  const frase = ganchoDaLegenda(post && post.legenda);
+  const origemComentario = post && post.origem === 'comentario';
+  const hook = origemComentario
+    ? `Vi seu comentário no nosso vídeo sobre ${post.reel ? post.reel.dor : 'custo por peça'} e passei aqui pra continuar a conversa.`
+    : (frase
+      ? `Vi o post "${frase}" e dá pra ver que vocês vendem de verdade.`
+      : 'Vi os posts de vocês e dá pra ver que a produção é de verdade, com pedido entrando.');
+  const seg = segmentoDe(`${lead.biografia || ''} ${legenda}`);
+  const reel = reelParaSegmento(seg);
+  // cita o vídeo pelo tema (sem link na primeira mensagem: link em DM fria derruba entrega)
+  const mencao = origemComentario ? '' : ` Publicamos um vídeo curto sobre isso (${reel.frase}); se quiser, te mando.`;
+  const texto = `${saudacao(lead)} ${GANCHOS[seg](hook)}${mencao} ${FECHOS[seg]}`;
+  return { texto: texto.replace(/\s+/g, ' ').trim(), segmento: seg, reel: reel.chave };
+}
+
+// Segundo toque para quem não respondeu: manda o Reel que combina com o segmento
+function followupTemplate(lead) {
+  const seg = segmentoDe(`${lead.nome || ''} ${lead.biografia || ''} ${lead.texto_origem || ''}`);
+  const reel = reelParaSegmento(seg);
+  const nome = saudacao(lead).replace(/^Oi, |^Fala, /, '').replace(/!$/, '');
+  const texto = `${nome ? `${nome}, ` : ''}sem pressa: fiz um vídeo de 8 segundos sobre exatamente o que te perguntei (${reel.frase}). Vale o olhar: ${reel.permalink} Se fizer sentido pra vocês, o teste do WilPrintFlow é grátis e eu ajudo a cadastrar as máquinas. — Isaac`;
+  return { texto: texto.replace(/\s+/g, ' ').trim(), reel: reel.chave, segmento: seg };
+}
+// Redator (IA) + supervisor (IA com contexto separado): até 2 rodadas; reprovado 2x -> descarta o lead.
+// Sem IA: template + regras fixas (qualificar) — sem supervisão.
+const MAX_RODADAS_SUPERVISAO = 2;
+async function gerarAbordagem(lead, post) {
+  const seg = segmentoDe(`${lead.biografia || ''} ${limpar(post && post.legenda)}`);
+  const reel = reelParaSegmento(seg);
+  if (iaMod.disponivel()) {
+    const base = post && post.origem === 'comentario'
+      ? `O lead comentou no nosso Reel sobre "${post.reel ? post.reel.dor : 'custo por peça'}"; comentário/legenda: "${limpar(post && post.legenda).slice(0, 300)}". Não precisa citar outro vídeo.`
+      : `Post que motivou o contato: "${limpar(post && post.legenda).slice(0, 300)}". Vídeo nosso que combina com este perfil (cite pelo tema, sem link): "${reel.frase}".`;
+    let contexto = base;
+    let texto = null; let ultimaAvaliacao = null;
+    for (let rodada = 1; rodada <= MAX_RODADAS_SUPERVISAO; rodada++) {
+      try { texto = await iaMod.mensagemAbordagem(lead, contexto); }
+      catch (e) { registrar('aviso', 'prospectar', `IA falhou ao escrever abordagem (@${lead.username}): ${e.message}; usando template.`); texto = null; break; }
+      if (!texto || texto.length < 60) { texto = null; break; }
+      try { ultimaAvaliacao = await iaMod.supervisionar({ tipo: 'abordagem', texto, lead, contexto: base }); }
+      catch (e) { registrar('aviso', 'prospectar', `Supervisor falhou (@${lead.username}): ${e.message}; aceitando o texto do redator.`); return { texto, gerado_por: 'ia', segmento: seg, reel: reel.chave, supervisao: 'indisponível' }; }
+      if (ultimaAvaliacao.aprovado) return { texto, gerado_por: 'ia', segmento: seg, reel: reel.chave, supervisao: `aprovado na rodada ${rodada}` };
+      if (ultimaAvaliacao.lead_e_cliente === false) {
+        return { descartar: true, motivo: `supervisor: não é cliente — ${ultimaAvaliacao.motivo}` };
+      }
+      registrar('info', 'prospectar', `Supervisor reprovou @${lead.username} (rodada ${rodada}): ${(ultimaAvaliacao.problemas || []).join('; ').slice(0, 200)}`);
+      contexto = `${base}\nO supervisor reprovou a versão anterior. Problemas: ${(ultimaAvaliacao.problemas || []).join('; ')}. Correção pedida: ${ultimaAvaliacao.sugestao || ''}. Versão anterior (não repita): "${texto}"`;
+    }
+    if (ultimaAvaliacao && !ultimaAvaliacao.aprovado) {
+      return { descartar: true, motivo: `supervisor reprovou ${MAX_RODADAS_SUPERVISAO}x: ${ultimaAvaliacao.motivo}` };
+    }
+  }
+  const t = abordagemTemplate(lead, post);
+  return { texto: t.texto, gerado_por: 'template', segmento: t.segmento, reel: t.reel };
+}
+async function gerarResposta(lead, historico) {
+  const ultima = [...historico].reverse().find((m) => m.lado === 'lead');
+  if (iaMod.disponivel()) {
+    const conversa = { participante_username: lead.username };
+    const msgs = historico.map((m) => ({ minha: m.lado === 'nos' ? 1 : 0, texto: m.texto }));
+    let texto = null;
+    try { texto = await iaMod.responderConversa(conversa, msgs, lead); }
+    catch (e) { registrar('aviso', 'monitorar', `IA falhou ao responder @${lead.username}: ${e.message}; usando template.`); }
+    if (texto) {
+      try {
+        const av = await iaMod.supervisionar({ tipo: 'resposta', texto, lead, historico });
+        if (av.aprovado) return { texto, gerado_por: 'ia', supervisao: 'aprovado' };
+        registrar('info', 'monitorar', `Supervisor reprovou réplica a @${lead.username}: ${(av.problemas || []).join('; ').slice(0, 200)}`);
+        // segunda tentativa com a correção pedida
+        const texto2 = await iaMod.responderConversa(conversa, [...msgs, { minha: 1, texto: `[instrução interna, não enviar: reescreva a resposta corrigindo: ${av.sugestao || av.motivo}. Versão reprovada: "${texto}"]` }], lead);
+        const av2 = await iaMod.supervisionar({ tipo: 'resposta', texto: texto2, lead, historico });
+        if (av2.aprovado) return { texto: texto2, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
+        registrar('aviso', 'monitorar', `Réplica a @${lead.username} reprovada 2x; caindo para o template (revisar na fila).`);
+      } catch (e) { registrar('aviso', 'monitorar', `Supervisor de réplica falhou: ${e.message}; aceitando o texto.`); return { texto, gerado_por: 'ia', supervisao: 'indisponível' }; }
+    }
+  }
+  return { texto: conteudo.respostaPadrao(ultima ? ultima.texto : '', lead), gerado_por: 'template' };
+}
+
+// ---------------------------------------------------------------
+// Qualificação
+// ---------------------------------------------------------------
+function qualificar(lead, post) {
+  const icp = leads.obterIcp();
+  const textoTotal = `${lead.nome || ''} | ${lead.biografia || ''} | ${(post && post.legenda) || ''}`;
+  if (lead.eh_business !== 1) return { ok: false, motivo: 'conta pessoal (sem dados pela API)' };
+  if (!leads.temEvidencia3d(textoTotal)) return { ok: false, motivo: 'sem evidência de impressão 3D na bio/legenda' };
+  if (!leads.temSinalComercial(textoTotal)) return { ok: false, motivo: 'sem sinal comercial (encomenda, orçamento, loja, WhatsApp…)' };
+  if (leads.pareceEstrangeira && leads.pareceEstrangeira(textoTotal)) return { ok: false, motivo: 'perfil fora do Brasil (idioma)' };
+  if (lead.seguidores !== null && lead.seguidores !== undefined && lead.seguidores > icp.seguidoresMax * 4) return { ok: false, motivo: `conta muito grande (${lead.seguidores} seguidores)` };
+  // Fornecedores (lojas de filamento, acessórios, ferramentas, impressoras) vendem PARA quem imprime: não são clientes
+  const perfil = leads.normalizar(`${lead.nome || ''} | ${lead.biografia || ''}`);
+  if (/filamentos?\s*(,|e|&|\/|\W)\s*(ferramentas|acessorios|pecas)|impressoras\W+filamentos|acessorios\s*(,|e|&|\W)\s*filamentos|venda de filamento|loja de filamento|loja de impressora|distribuidor|assistencia tecnica|manutencao de impressora|grupo de ofertas|cupom|cupons/.test(perfil)) {
+    return { ok: false, motivo: 'fornecedor de insumos/equipamentos (vende para quem imprime), fora do ICP' };
+  }
+  // Educadores e influenciadores (cursos, academias, embaixadores de marca): parceiros em potencial, não clientes
+  if (/academy|academia|aprenda|curso|mentoria|chancela mec|embaixador|parcerias:|views\/mes|views por mes|creator|criador de conteudo/.test(perfil)) {
+    return { ok: false, motivo: 'educador/influenciador (curso, academia, embaixador): não é cliente — possível parceiro' };
+  }
+  if ((lead.seguidores || 0) > 15000 && /parcerias|contato comercial|publi/.test(perfil)) {
+    return { ok: false, motivo: `perfil grande de conteúdo (${lead.seguidores} seguidores, aceita parcerias): tratar como parceiro, não como lead` };
+  }
+  const neg = leads.pontuarTexto(textoTotal, { palavras: [], negativas: icp.negativas }).termos;
+  if (neg.some((t) => /curso|mentoria|software|saas|sistema para|gestao para|distribuidor|loja de impressoras|revenda/.test(leads.normalizar(t)))) {
+    return { ok: false, motivo: `fora do ICP: ${neg.join(', ')}` };
+  }
+  if (!['QUENTE', 'MORNO'].includes(lead.classificacao)) return { ok: false, motivo: `classificação ${lead.classificacao || 'baixa'} (score ${lead.score})` };
+  return { ok: true, motivo: `${lead.classificacao} · score ${lead.score} · ${lead.seguidores ?? '?'} seguidores` };
+}
+
+// ---------------------------------------------------------------
+// Ciclo 1 - prospectar
+// ---------------------------------------------------------------
+let ocupado = null;
+// Passo exato em andamento (ex.: "curtindo o post de @x"), mostrado no Ao vivo do painel
+let passo = null;
+async function prospectar({ limite = 5 } = {}) {
+  if (ocupado) throw new Error(`Agente ocupado em "${ocupado}"`);
+  ocupado = 'prospectar';
+  const resumo = { analisados: 0, novos_leads: 0, abordagens: 0, descartados: 0, erros: 0 };
+  try {
+    const cfg = obterCfg();
+    const fila = tamanhoFila();
+    if (fila.PENDENTE + fila.APROVADO >= cfg.max_fila) {
+      registrar('info', 'prospectar', `Fila cheia (${fila.PENDENTE + fila.APROVADO}/${cfg.max_fila}); nada a prospectar.`);
+      return resumo;
+    }
+    const conta = await garantirNavegador('prospectar');
+    if (!conta) return resumo;
+    const icp = leads.obterIcp();
+    const desde = new Date(Date.now() - cfg.dias_post * 86400000).toISOString();
+    const posts = db.prepare(`SELECT p.*, h.tag FROM posts_hashtag p JOIN hashtags h ON h.id=p.hashtag_id
+      WHERE p.lead_id IS NULL AND p.visto=0 AND p.score_icp >= ? AND (p.publicado_em IS NULL OR p.publicado_em >= ?)
+      ORDER BY p.score_icp DESC, p.publicado_em DESC LIMIT 30`).all(icp.limiares.quente, desde);
+    const marcarVisto = db.prepare('UPDATE posts_hashtag SET visto=1 WHERE id=?');
+    const vincular = db.prepare('UPDATE posts_hashtag SET lead_id=?, visto=1 WHERE id=?');
+    let vagas = Math.min(limite, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
+    for (const post of posts) {
+      if (vagas <= 0) break;
+      resumo.analisados++;
+      let autor;
+      try { autor = await navegador.autorDoPost(post.permalink); }
+      catch (e) { resumo.erros++; registrar('erro', 'prospectar', `Falha ao abrir ${post.permalink}: ${e.message}`); continue; }
+      if (!autor || !autor.username || autor.indisponivel) { marcarVisto.run(post.id); continue; }
+      if (autor.username === conta || autor.username === String(obterConfig('ig_username') || '').toLowerCase()) { marcarVisto.run(post.id); continue; }
+      let lead = leads.obterLeadPorUsername(autor.username);
+      const novo = !lead;
+      if (!lead) {
+        lead = leads.registrarLead({ username: autor.username, origem: 'hashtag', origemDetalhe: `#${post.tag}`, textoOrigem: post.legenda, dados: { nome: autor.nome } });
+        resumo.novos_leads++;
+      }
+      vincular.run(lead.id, post.id);
+      if (!novo && lead.status !== 'NOVO') continue; // já contatado/descartado: não aborda de novo
+      if (db.prepare("SELECT 1 FROM envios WHERE lead_id=? AND status IN ('PENDENTE','APROVADO','ENVIADO')").get(lead.id)) continue;
+      try { lead = await coleta.enriquecerLead(lead.id); }
+      catch (e) {
+        if (/Invalid user id|não é uma conta|business/i.test(e.message)) db.prepare('UPDATE leads SET eh_business=0, atualizado_em=? WHERE id=?').run(agora(), lead.id);
+        else registrar('aviso', 'prospectar', `Enriquecimento de @${lead.username} falhou: ${e.message}`);
+        lead = leads.obterLead(lead.id);
+      }
+      const q = qualificar(lead, post);
+      if (!q.ok) {
+        resumo.descartados++;
+        leads.atualizarLead(lead.id, { observacoes: `Agente: não abordado — ${q.motivo}` });
+        registrar('info', 'prospectar', `@${lead.username} descartado: ${q.motivo}`);
+        continue;
+      }
+      const ab = await gerarAbordagem(lead, post);
+      if (ab.descartar) {
+        resumo.descartados++;
+        leads.atualizarLead(lead.id, { status: 'DESCARTADO', observacoes: `Agente: ${ab.motivo}` });
+        registrar('info', 'prospectar', `@${lead.username} descartado pelo supervisor: ${ab.motivo}`);
+        continue;
+      }
+      const status = cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
+      db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
+        .run(lead.id, lead.username, 'abordagem', ab.texto, `${q.motivo} · post ${post.permalink}${ab.supervisao ? ` · supervisor: ${ab.supervisao}` : ''}`, status, ab.gerado_por, agora());
+      leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
+      resumo.abordagens++; vagas--;
+      registrar('info', 'prospectar', `@${lead.username} qualificado (${q.motivo}) → abordagem ${status} (${ab.gerado_por}${ab.supervisao ? `, ${ab.supervisao}` : ''})`);
+    }
+    // quem comentou/mencionou a gente entra com prioridade nas vagas que sobraram
+    const inter = await prospectarInteracoes(cfg, vagas);
+    resumo.abordagens += inter.abordagens; resumo.descartados += inter.descartados; resumo.interacoes = inter.abordagens;
+    definirConfig('agente_ultimo_prospectar', agora());
+    return resumo;
+  } finally { ocupado = null; }
+}
+
+// Leads que vieram de comentário/menção nos nossos posts (a coleta cria com origem 'comentario' etc.)
+async function prospectarInteracoes(cfg, vagas) {
+  const resumo = { abordagens: 0, descartados: 0 };
+  if (vagas <= 0) return resumo;
+  const leadsNovos = db.prepare(`SELECT * FROM leads WHERE status='NOVO' AND origem IN ('comentario','mencao','marcacao','mensagem')
+    AND id NOT IN (SELECT lead_id FROM envios WHERE lead_id IS NOT NULL AND status IN ('PENDENTE','APROVADO','ENVIADO'))
+    ORDER BY atualizado_em DESC LIMIT 10`).all();
+  for (let lead of leadsNovos) {
+    if (vagas <= 0) break;
+    if (!lead.enriquecido_em) {
+      try { lead = await coleta.enriquecerLead(lead.id); }
+      catch (e) { if (/Invalid user id/i.test(e.message)) db.prepare('UPDATE leads SET eh_business=0, atualizado_em=? WHERE id=?').run(agora(), lead.id); lead = leads.obterLead(lead.id); }
+    }
+    // quem comentou no nosso Reel já demonstrou interesse: exige só evidência de 3D (não exige conta comercial)
+    const textoTotal = `${lead.nome || ''} | ${lead.biografia || ''} | ${lead.texto_origem || ''}`;
+    if (!leads.temEvidencia3d(textoTotal)) { resumo.descartados++; leads.atualizarLead(lead.id, { observacoes: 'Agente: comentou mas sem evidência de impressão 3D no perfil' }); continue; }
+    const reel = CATALOGO_REELS.find((r) => lead.origem_detalhe && lead.origem_detalhe.includes(r.permalink.split('/reel/')[1].replace('/', ''))) || null;
+    const ab = await gerarAbordagem(lead, { legenda: lead.texto_origem, origem: 'comentario', reel });
+    if (ab.descartar) { resumo.descartados++; leads.atualizarLead(lead.id, { status: 'DESCARTADO', observacoes: `Agente: ${ab.motivo}` }); registrar('info', 'prospectar', `@${lead.username} (${lead.origem}) descartado pelo supervisor: ${ab.motivo}`); continue; }
+    const status = cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
+    db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
+      .run(lead.id, lead.username, 'abordagem', ab.texto, `interagiu com a gente (${lead.origem}${lead.origem_detalhe ? ` · ${lead.origem_detalhe}` : ''})`, status, ab.gerado_por, agora());
+    leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
+    resumo.abordagens++; vagas--;
+    registrar('info', 'prospectar', `@${lead.username} (${lead.origem}) → abordagem ${status}`);
+  }
+  return resumo;
+}
+
+// ---------------------------------------------------------------
+// Ciclo 1b - follow-up com o Reel (lead contatado há N dias sem resposta)
+// ---------------------------------------------------------------
+async function followUps({ limite = 5 } = {}) {
+  const cfg = obterCfg();
+  const resumo = { candidatos: 0, criados: 0 };
+  const fila = tamanhoFila();
+  let vagas = Math.min(limite, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
+  if (vagas <= 0) return resumo;
+  const desde = new Date(Date.now() - cfg.followup_dias * 86400000).toISOString();
+  const candidatos = db.prepare(`SELECT l.* FROM leads l WHERE l.status='CONTATADO' AND l.ultimo_contato IS NOT NULL AND l.ultimo_contato <= ?
+    AND EXISTS (SELECT 1 FROM envios e WHERE e.lead_id=l.id AND e.tipo='abordagem' AND e.status='ENVIADO')
+    AND NOT EXISTS (SELECT 1 FROM envios e WHERE e.lead_id=l.id AND e.tipo='followup')
+    AND NOT EXISTS (SELECT 1 FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=l.id AND m.minha=0)
+    ORDER BY l.ultimo_contato ASC LIMIT 20`).all(desde);
+  resumo.candidatos = candidatos.length;
+  for (const lead of candidatos) {
+    if (vagas <= 0) break;
+    const f = followupTemplate(lead);
+    const status = cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
+    db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
+      .run(lead.id, lead.username, 'followup', f.texto, `sem resposta há ${cfg.followup_dias}+ dias · Reel "${f.reel}"`, status, 'template', agora());
+    leads.atualizarLead(lead.id, { proximo_passo: status === 'APROVADO' ? 'Agente vai enviar o follow-up com o Reel' : 'Aprovar o follow-up na tela Agente' });
+    resumo.criados++; vagas--;
+    registrar('info', 'followup', `@${lead.username}: follow-up com Reel "${f.reel}" ${status}`);
+  }
+  definirConfig('agente_ultimo_followup', agora());
+  return resumo;
+}
+
+// ---------------------------------------------------------------
+// Ciclo 2 - enviar
+// ---------------------------------------------------------------
+function registrarMensagemWeb(username, leadId, texto, minha) {
+  const id = `web:${username}`;
+  const ts = agora();
+  const existe = db.prepare('SELECT id FROM conversas WHERE id=?').get(id);
+  if (!existe) {
+    db.prepare('INSERT INTO conversas(id, participante_id, participante_username, lead_id, ultima_mensagem, ultima_de, ultima_em, nao_lidas, atualizado_em, criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(id, null, username, leadId, texto, minha ? 'nos' : 'lead', ts, minha ? 0 : 1, ts, ts);
+  } else {
+    db.prepare('UPDATE conversas SET ultima_mensagem=?, ultima_de=?, ultima_em=?, nao_lidas=?, lead_id=COALESCE(lead_id, ?), atualizado_em=? WHERE id=?')
+      .run(texto, minha ? 'nos' : 'lead', ts, minha ? 0 : 1, leadId, ts, id);
+  }
+  const ja = db.prepare('SELECT id FROM mensagens WHERE conversa_id=? AND texto=? AND minha=?').get(id, texto, minha ? 1 : 0);
+  if (ja) return false;
+  db.prepare('INSERT INTO mensagens(id, conversa_id, de_id, de_username, minha, texto, anexos, enviada_em, origem, criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(`${id}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`, id, null, minha ? null : username, minha ? 1 : 0, texto, null, ts, 'radar', ts);
+  return true;
+}
+
+// ---------------------------------------------------------------
+// GARANTIAS CONTRA DUPLICIDADE (regra do Isaac, 15/09/2026: "não errar isso novamente")
+// 1. Reivindicação atômica: só quem muda APROVADO -> ENVIANDO envia (dois processos nunca pegam o mesmo).
+// 2. Um lead recebe UMA abordagem: se já existe abordagem ENVIADO/ENVIANDO para o username, cancela.
+// 3. Idempotência na conversa: antes de digitar, lê a thread; se o texto já está lá, marca ENVIADO sem enviar.
+// 4. Erro DEPOIS do clique em Enviar (sem confirmação/timeout) NUNCA gera reenvio automático:
+//    reconfere a conversa; achou -> ENVIADO; não achou -> ERRO para revisão humana.
+// ---------------------------------------------------------------
+const normTexto = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+const ERROS_SEGUROS = /deslogado|sem login|campo de mensagem não apareceu|a conversa aberta não é|texto divergente|botão Enviar não encontrado|Username vazio|Texto vazio|não é de @|extensão não está conectada/i;
+
+function textoJaNaConversa(mensagens, texto) {
+  const alvo = normTexto(texto).slice(0, 60);
+  if (alvo.length < 20) return false;
+  return (mensagens || []).some((m) => m.lado === 'nos' && normTexto(m.texto).includes(alvo));
+}
+
+async function enviarUm(envio, { forcar = false } = {}) {
+  const cfg = obterCfg();
+  const voltar = (status, erro) => db.prepare('UPDATE envios SET status=?, erro=? WHERE id=?').run(status, erro ? String(erro).slice(0, 300) : null, envio.id);
+  // (2) uma abordagem por lead, para sempre — checado ANTES de reivindicar
+  if (envio.tipo === 'abordagem') {
+    const dup = db.prepare("SELECT id, enviado_em FROM envios WHERE username=? AND tipo='abordagem' AND status IN ('ENVIADO','ENVIANDO') AND id<>?").get(envio.username, envio.id);
+    const hist = envio.lead_id ? db.prepare("SELECT 1 FROM lead_historico WHERE lead_id=? AND tipo='contato' AND texto LIKE 'DM enviada%' LIMIT 1").get(envio.lead_id) : null;
+    if (dup || hist) {
+      voltar('CANCELADO', `duplicado: @${envio.username} já recebeu abordagem${dup ? ` (#${dup.id} em ${dup.enviado_em})` : ' (histórico do lead)'}`);
+      registrar('aviso', 'enviar', `#${envio.id} @${envio.username} CANCELADO: já recebeu abordagem antes — não reenviar.`);
+      return { ok: false, motivo: 'duplicado' };
+    }
+  }
+  // (1) reivindicação atômica (o índice único do banco também barra abordagem repetida aqui)
+  const permitidos = forcar ? ['APROVADO', 'PENDENTE', 'ERRO'] : ['APROVADO'];
+  let claim;
+  try { claim = db.prepare(`UPDATE envios SET status='ENVIANDO' WHERE id=? AND status IN (${permitidos.map(() => '?').join(',')})`).run(envio.id, ...permitidos); }
+  catch (e) {
+    if (/UNIQUE constraint/i.test(e.message)) { voltar('CANCELADO', `duplicado (índice do banco): @${envio.username} já tem abordagem enviada`); registrar('aviso', 'enviar', `#${envio.id} @${envio.username} CANCELADO pelo índice único — não reenviar.`); return { ok: false, motivo: 'duplicado' }; }
+    throw e;
+  }
+  if (!claim.changes) { registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: outro processo já pegou este envio (status atual não é ${permitidos.join('/')}); nada enviado.`); return { ok: false, motivo: 'já reivindicado' }; }
+  const conta = await garantirNavegador('enviar');
+  if (!conta) { voltar(envio.status === 'ENVIANDO' ? 'APROVADO' : envio.status, 'Chrome do agente sem login'); throw new Error('Chrome do agente sem login'); }
+  const textoEnvio = String(envio.texto).replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  try {
+    // (3) idempotência: a mensagem já está na conversa?
+    let jaEstava = false;
+    try {
+      const th = await navegador.lerThread(envio.username);
+      if (th && textoJaNaConversa(th.mensagens, textoEnvio)) { jaEstava = true; registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: texto JÁ estava na conversa — marcado como enviado sem reenviar (${th.thread}).`); envio.__thread = th.thread; }
+    } catch (e) { registrar('aviso', 'enviar', `#${envio.id}: não consegui pré-conferir a conversa (${e.message}); sigo com cautela.`); }
+    let r;
+    if (jaEstava) r = { ok: true, thread: envio.__thread };
+    else {
+      try { r = await navegador.enviarDM(envio.username, textoEnvio); }
+      catch (e) {
+        if (ERROS_SEGUROS.test(e.message)) throw e; // nada foi digitado/enviado: pode tentar depois
+        // (4) erro depois do clique: NUNCA reenviar; reconfere a conversa
+        let achou = null;
+        try { const th = await navegador.lerThread(envio.username); achou = th && textoJaNaConversa(th.mensagens, textoEnvio) ? th : null; } catch { achou = null; }
+        if (achou) { registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: envio sem confirmação visual, mas a mensagem ESTÁ na conversa — marcado ENVIADO.`); r = { ok: true, thread: achou.thread }; }
+        else {
+          db.prepare("UPDATE envios SET status='ERRO', erro=?, tentativas=tentativas+1 WHERE id=?").run(`INCERTO (não reenviar automaticamente): ${e.message}`.slice(0, 300), envio.id);
+          registrar('erro', 'enviar', `#${envio.id} @${envio.username}: erro após o clique (${e.message}) e não achei o texto na conversa — ERRO para revisão humana, sem reenvio.`);
+          throw e;
+        }
+      }
+    }
+    db.prepare("UPDATE envios SET status='ENVIADO', thread=?, erro=NULL, enviado_em=?, tentativas=tentativas+1 WHERE id=?").run(r.thread, agora(), envio.id);
+    if (envio.lead_id) {
+      const lead = leads.obterLead(envio.lead_id);
+      const rotulo = { resposta: 'Resposta', followup: 'Follow-up com Reel', abordagem: 'DM' }[envio.tipo] || 'Mensagem';
+      const nota = `${rotulo} enviada pelo agente (Chrome, conta @${conta})${forcar ? ' a pedido do Isaac' : ''}: ${envio.texto.length} caracteres. Thread ${r.thread}`;
+      const campos = { contato: nota };
+      if (envio.tipo === 'abordagem' && lead && ['NOVO'].includes(lead.status)) campos.status = 'CONTATADO';
+      campos.proximo_passo = envio.tipo === 'abordagem' ? 'Aguardar resposta (agente monitora o Direct)'
+        : envio.tipo === 'followup' ? 'Follow-up enviado; sem resposta em 7 dias → descartar' : 'Aguardar retorno do lead';
+      leads.atualizarLead(envio.lead_id, campos);
+    }
+    registrarMensagemWeb(envio.username, envio.lead_id, envio.texto, true);
+    registrar('info', 'enviar', `${envio.tipo} #${envio.id} enviada para @${envio.username} (${r.thread})`);
+    return { ok: true, thread: r.thread };
+  } catch (e) {
+    const atual = db.prepare('SELECT status, tentativas FROM envios WHERE id=?').get(envio.id) || {};
+    if (atual.status === 'ENVIANDO') {
+      // erro "seguro" (nada saiu): devolve para a fila até 3 tentativas
+      const tentativas = (atual.tentativas || 0) + 1;
+      const status = tentativas >= 3 ? 'ERRO' : (forcar && envio.status !== 'APROVADO' ? envio.status : 'APROVADO');
+      db.prepare('UPDATE envios SET status=?, erro=?, tentativas=? WHERE id=?').run(status, e.message.slice(0, 300), tentativas, envio.id);
+      registrar('erro', 'enviar', `${envio.tipo} #${envio.id} para @${envio.username} falhou antes de enviar (${tentativas}/3): ${e.message}`);
+    }
+    if (/deslogado|sem login/i.test(e.message)) contaCache = { username: null, em: 0 };
+    throw e;
+  } finally {
+    void cfg;
+  }
+}
+
+// Ao subir o servidor: envios presos em ENVIANDO (processo morreu no meio) viram ERRO para revisão — nunca reenvio automático
+function sanearEnviosPresos() {
+  const r = db.prepare("UPDATE envios SET status='ERRO', erro='INTERROMPIDO no meio do envio (servidor reiniciou): conferir a conversa antes de reenviar' WHERE status='ENVIANDO'").run();
+  if (r.changes) registrar('aviso', 'enviar', `${r.changes} envio(s) estavam ENVIANDO quando o servidor subiu → ERRO para revisão (sem reenvio).`);
+}
+
+async function enviarPendentes() {
+  if (ocupado) return { pulado: `ocupado em ${ocupado}` };
+  const cfg = obterCfg();
+  if (cfg.modo === 'desligado') return { pulado: 'agente desligado' };
+  if (!dentroDaJanela(cfg.janela)) return { pulado: `fora da janela ${cfg.janela}` };
+  const hoje = enviadosHoje();
+  if (hoje >= cfg.max_dia) return { pulado: `limite diário atingido (${hoje}/${cfg.max_dia})` };
+  const ultimo = ultimoEnvio();
+  const fator = 0.7 + Math.random() * 0.8; // 0,7x a 1,5x do intervalo, para não parecer relógio
+  if (ultimo && Date.now() - Date.parse(ultimo) < cfg.intervalo_min * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
+  const proximo = db.prepare("SELECT * FROM envios WHERE status='APROVADO' ORDER BY CASE tipo WHEN 'resposta' THEN 0 ELSE 1 END, criado_em LIMIT 1").get();
+  if (!proximo) return { pulado: 'fila vazia' };
+  ocupado = 'enviar';
+  try { await enviarUm(proximo); return { enviado: proximo.id, username: proximo.username }; }
+  catch (e) { return { erro: e.message, envio: proximo.id }; }
+  finally { ocupado = null; }
+}
+
+// Envia TODOS os aprovados agora (ação explícita do Isaac): ignora janela e intervalo mínimo,
+// mas mantém o teto diário e uma pausa aleatória de 30–75 s entre envios para não parecer robô.
+let loteEmAndamento = null;
+async function enviarTodos() {
+  if (loteEmAndamento) return loteEmAndamento;
+  loteEmAndamento = { iniciado_em: agora(), enviados: 0, erros: 0, parado: null, ativo: true };
+  const cfg = obterCfg();
+  (async () => {
+    try {
+      while (true) {
+        if (enviadosHoje() >= cfg.max_dia) { loteEmAndamento.parado = `teto diário (${cfg.max_dia}) atingido`; break; }
+        const proximo = db.prepare("SELECT * FROM envios WHERE status='APROVADO' ORDER BY CASE tipo WHEN 'resposta' THEN 0 WHEN 'followup' THEN 1 ELSE 2 END, criado_em LIMIT 1").get();
+        if (!proximo) { loteEmAndamento.parado = 'fila vazia'; break; }
+        while (ocupado) await new Promise((r) => setTimeout(r, 2000));
+        ocupado = 'enviar';
+        try { await enviarUm(proximo, { forcar: true }); loteEmAndamento.enviados++; }
+        catch { loteEmAndamento.erros++; if (loteEmAndamento.erros >= 3) { loteEmAndamento.parado = '3 erros seguidos'; ocupado = null; break; } }
+        finally { ocupado = null; }
+        await new Promise((r) => setTimeout(r, 30000 + Math.random() * 45000));
+      }
+    } finally {
+      loteEmAndamento.ativo = false;
+      registrar('info', 'enviar', `Lote "enviar todos" concluído: ${loteEmAndamento.enviados} enviado(s), ${loteEmAndamento.erros} erro(s)${loteEmAndamento.parado ? ` — ${loteEmAndamento.parado}` : ''}`);
+      const fim = loteEmAndamento; setTimeout(() => { if (loteEmAndamento === fim) loteEmAndamento = null; }, 10 * 60000);
+    }
+  })();
+  registrar('info', 'enviar', 'Lote "enviar todos" iniciado a pedido do Isaac');
+  return loteEmAndamento;
+}
+function aprovarTodos() {
+  const r = db.prepare("UPDATE envios SET status='APROVADO', erro=NULL WHERE status='PENDENTE'").run();
+  registrar('info', 'agendador', `Isaac aprovou todos os pendentes (${r.changes})`);
+  return { aprovados: Number(r.changes) };
+}
+function estadoLote() { return loteEmAndamento; }
+
+// ---------------------------------------------------------------
+// Ciclo 2b - seguir os leads contatados (aquecimento: a DM sai de "Solicitações" e a conta parece real)
+// Um por vez, teto diário, nunca repete (seguido_em), confere o botão antes e depois.
+// ---------------------------------------------------------------
+function seguidosHoje() {
+  const inicioUtc = new Date(`${hojeLocal()}T00:00:00`).toISOString();
+  return db.prepare('SELECT COUNT(*) n FROM leads WHERE seguido_em >= ?').get(inicioUtc).n;
+}
+async function seguirUm(leadId) {
+  const lead = leads.obterLead(leadId);
+  if (!lead) throw new Error('Lead não encontrado');
+  if (lead.seguido_em) return { ok: true, ja: true };
+  const conta = await garantirNavegador('seguir');
+  if (!conta) throw new Error('Chrome do agente sem login');
+  try {
+    const r = await navegador.seguir(lead.username);
+    db.prepare('UPDATE leads SET seguido_em=?, seguir_erro=NULL, atualizado_em=? WHERE id=?').run(agora(), agora(), lead.id);
+    registrarHistoricoSeguir(lead.id, r.ja_seguia ? `Já seguíamos @${lead.username} (${r.estado})` : `Passamos a seguir @${lead.username} (${r.estado}) pelo agente`);
+    registrar('info', 'seguir', `@${lead.username}: ${r.ja_seguia ? 'já seguia' : 'seguido'} (${r.estado})`);
+    return r;
+  } catch (e) {
+    db.prepare('UPDATE leads SET seguir_erro=?, atualizado_em=? WHERE id=?').run(String(e.message).slice(0, 200), agora(), lead.id);
+    registrar('erro', 'seguir', `@${lead.username}: ${e.message}`);
+    // Para tudo só com sinal real do Instagram (aviso de restrição ou verificação). "O botão não mudou" pode ser só lentidão da página.
+    if (/verificação|recaptcha|challenge|Tente novamente mais tarde|Try Again Later|restringimos/i.test(e.message)) definirConfig('agente_seguir', 0);
+    throw e;
+  }
+}
+function registrarHistoricoSeguir(leadId, texto) {
+  db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(leadId, 'nota', texto, agora());
+}
+// Próximo lead a seguir: contatados/responderam, ainda não seguidos, sem erro recente
+async function seguirContatados({ limite = 1 } = {}) {
+  const cfg = obterCfg();
+  const resumo = { seguidos: 0, pulado: null };
+  if (Number(cfg.seguir) !== 1) { resumo.pulado = 'seguir desligado'; return resumo; }
+  if (!dentroDaJanela(cfg.janela)) { resumo.pulado = 'fora da janela'; return resumo; }
+  const hoje = seguidosHoje();
+  if (hoje >= cfg.seguir_max_dia) { resumo.pulado = `teto diário (${hoje}/${cfg.seguir_max_dia})`; return resumo; }
+  // Prioridade: 1) quem comentou nos nossos posts; 2) leads que responderam ou receberam DM
+  const candidatos = db.prepare(`SELECT id, username FROM leads l WHERE seguido_em IS NULL AND status <> 'DESCARTADO'
+      AND lower(username) NOT IN ('willprintflow','iwi3dprint')
+      AND (seguir_erro IS NULL OR atualizado_em < datetime('now','-1 day'))
+      AND (status IN ('CONTATADO','RESPONDEU','TRIAL') OR EXISTS (SELECT 1 FROM interacoes i WHERE lower(i.username) = lower(l.username) AND i.tipo = 'comentario'))
+    ORDER BY CASE WHEN EXISTS (SELECT 1 FROM interacoes i WHERE lower(i.username) = lower(l.username) AND i.tipo = 'comentario') THEN 0 ELSE 1 END, ultimo_contato DESC
+    LIMIT ?`).all(Math.min(limite, cfg.seguir_max_dia - hoje));
+  for (const c of candidatos) {
+    if (ocupado) break;
+    ocupado = 'seguir'; passo = `seguindo @${c.username}`;
+    try { await seguirUm(c.id); resumo.seguidos++; } catch { /* já registrado */ } finally { ocupado = null; passo = null; }
+    await new Promise((r) => setTimeout(r, 4000 + Math.random() * 6000));
+  }
+  definirConfig('agente_ultimo_seguir', agora());
+  return resumo;
+}
+
+// ---------------------------------------------------------------
+// Ciclo 3 - monitorar respostas
+// ---------------------------------------------------------------
+// Mensagem de boas-vindas automática (bot de Direct): saudação genérica + convite para site/catálogo, sem se dirigir a nós
+function pareceAutomatica(texto) {
+  const t = leads.normalizar(texto);
+  const generica = /bem-?vind|seja bem|obrigad[oa] por entrar em contato|agradecemos (o|a|sua|seu) (contato|mensagem)|em breve (um|nossa) (atendente|equipe)|horario de atendimento/.test(t);
+  const convite = /confira|acesse|nosso site|www\.|https?:\/\/|catalogo|faca seu pedido|link na bio/.test(t);
+  // Ausência / confirmação de recebimento (respostas automáticas do Instagram Business)
+  const ausencia = /estamos (ausentes|fora|indisponiveis)|nao podemos responder (no momento|agora)|retorn(aremos|amos|arei) (a|sua)? ?(mensagem|contato)?.{0,20}(assim que|em breve|o mais breve)|responderemos (assim que|em breve|o mais breve)|confirmacao de que recebemos|recebemos sua mensagem|mensagem automatica|resposta automatica|fora do horario/.test(t);
+  return ausencia || (generica && convite) || (generica && t.length > 120);
+}
+function leadPorNomeExibido(nome) {
+  const n = leads.normalizar(nome);
+  if (!n) return null;
+  const todos = db.prepare("SELECT id, username, nome, status FROM leads WHERE status <> 'DESCARTADO'").all();
+  return todos.find((l) => leads.normalizar(l.nome) === n)
+    || todos.find((l) => l.nome && (n.startsWith(leads.normalizar(l.nome)) || leads.normalizar(l.nome).startsWith(n)))
+    || todos.find((l) => n.replace(/[^a-z0-9]/g, '') === l.username.replace(/[^a-z0-9]/g, ''))
+    || null;
+}
+
+async function monitorar() {
+  if (ocupado) throw new Error(`Agente ocupado em "${ocupado}"`);
+  ocupado = 'monitorar';
+  const resumo = { conversas: 0, respostas_novas: 0, replicas: 0, ignoradas: [] };
+  try {
+    const cfg = obterCfg();
+    const conta = await garantirNavegador('monitorar');
+    if (!conta) return resumo;
+    const brutos = await navegador.lerInbox();
+    // "Unread"/"Não lida" às vezes vem como linha solta DEPOIS do horário: pertence ao item anterior
+    const itens = [];
+    for (const i of brutos) {
+      if (/^(Unread|Não lida)$/i.test(i.nome || '') && !i.previa) { if (itens.length) itens[itens.length - 1].naoLida = true; continue; }
+      itens.push(i);
+    }
+    const candidatos = itens.filter((i) => i.previa && (!i.nossa || i.naoLida));
+    for (const item of candidatos) {
+      const lead = leadPorNomeExibido(item.nome);
+      if (!lead) { resumo.ignoradas.push(item.nome); continue; }
+      resumo.conversas++;
+      let th;
+      try { th = await navegador.lerThread(lead.username); }
+      catch (e) { registrar('erro', 'monitorar', `Falha ao ler conversa de @${lead.username}: ${e.message}`); continue; }
+      if (!th || th.erro || !th.mensagens.length) continue;
+      let novasDoLead = 0;
+      for (const m of th.mensagens) {
+        if (registrarMensagemWeb(lead.username, lead.id, m.texto, m.lado === 'nos') && m.lado === 'lead') novasDoLead++;
+      }
+      const ultima = th.mensagens[th.mensagens.length - 1];
+      // Auto-resposta de boas-vindas (bot da conta) não é resposta humana: registra e segue sem marcar RESPONDEU nem replicar
+      const doLead = th.mensagens.filter((m) => m.lado === 'lead');
+      if (novasDoLead && doLead.length === novasDoLead && doLead.every((m) => pareceAutomatica(m.texto))) {
+        registrar('info', 'monitorar', `@${lead.username}: só mensagem automática de boas-vindas; aguardando resposta humana.`);
+        leads.atualizarLead(lead.id, { nota: `Auto-resposta recebida: "${doLead[0].texto.slice(0, 160)}"` });
+        continue;
+      }
+      if (novasDoLead) {
+        resumo.respostas_novas += novasDoLead;
+        const textoLead = th.mensagens.filter((m) => m.lado === 'lead').slice(-novasDoLead).map((m) => m.texto).join(' / ');
+        const campos = { nota: `Respondeu no Direct: "${textoLead.slice(0, 400)}"` };
+        if (['NOVO', 'CONTATADO'].includes(lead.status)) campos.status = 'RESPONDEU';
+        leads.atualizarLead(lead.id, campos);
+        registrar('info', 'monitorar', `@${lead.username} respondeu: "${textoLead.slice(0, 120)}"`);
+      }
+      if (ultima.lado !== 'lead') continue; // a última é nossa: nada a responder
+      // Nunca responde mensagem automática (boas-vindas, ausência, confirmação): evita robô respondendo robô
+      if (pareceAutomatica(ultima.texto)) {
+        registrar('info', 'monitorar', `@${lead.username}: última mensagem é automática ("${ultima.texto.slice(0, 80)}"); sem réplica.`);
+        continue;
+      }
+      const jaTem = db.prepare("SELECT id FROM envios WHERE lead_id=? AND tipo='resposta' AND status IN ('PENDENTE','APROVADO')").get(lead.id);
+      if (jaTem) continue;
+      // Trava anti-loop: no máximo 1 réplica por lead a cada 12 h
+      const recente = db.prepare("SELECT id, enviado_em FROM envios WHERE lead_id=? AND tipo='resposta' AND status='ENVIADO' AND enviado_em >= ?").get(lead.id, new Date(Date.now() - 12 * 3600000).toISOString());
+      if (recente) {
+        registrar('aviso', 'monitorar', `@${lead.username}: já recebeu réplica há menos de 12 h (#${recente.id}); nova réplica fica para o Isaac decidir.`);
+        continue;
+      }
+      const leadCompleto = leads.obterLead(lead.id);
+      if (leadCompleto.status === 'DESCARTADO') continue;
+      const resp = await gerarResposta(leadCompleto, th.mensagens);
+      const status = cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
+      db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
+        .run(lead.id, lead.username, 'resposta', resp.texto, `Lead disse: "${ultima.texto.slice(0, 200)}"`, status, resp.gerado_por, agora());
+      resumo.replicas++;
+      registrar('info', 'monitorar', `Réplica para @${lead.username} ${status} (${resp.gerado_por})`);
+    }
+    definirConfig('agente_ultimo_monitorar', agora());
+    return resumo;
+  } finally { ocupado = null; }
+}
+
+// ---------------------------------------------------------------
+// Agendador do agente
+// ---------------------------------------------------------------
+// ---------------------------------------------------------------
+// Ciclo 4 - aquecer a conta: curtir e comentar posts recentes de makers
+// ---------------------------------------------------------------
+const CONTAS_PROPRIAS = ['willprintflow', 'iwi3dprint'];
+function engajamentosHoje(tipo) {
+  const inicioUtc = new Date(`${hojeLocal()}T00:00:00`).toISOString();
+  return db.prepare("SELECT COUNT(*) n FROM engajamentos WHERE tipo=? AND status='OK' AND criado_em >= ?").get(tipo, inicioUtc).n;
+}
+// Post recente (até 4 dias) de um maker com autor conhecido, ainda não engajado; um post por perfil a cada 3 dias
+function proximoAlvoEngajamento() {
+  const desde = new Date(Date.now() - 4 * 86400000).toISOString();
+  const tresDias = new Date(Date.now() - 3 * 86400000).toISOString();
+  const candidatos = db.prepare(`SELECT p.id AS post_id, p.permalink, p.legenda, p.publicado_em, l.*
+    FROM posts_hashtag p JOIN leads l ON l.id = p.lead_id
+    WHERE p.permalink IS NOT NULL AND p.publicado_em >= ? AND p.score_icp >= 60
+      AND l.status NOT IN ('DESCARTADO') AND l.eh_business = 1
+      AND NOT EXISTS (SELECT 1 FROM engajamentos e WHERE e.permalink = p.permalink)
+      AND NOT EXISTS (SELECT 1 FROM engajamentos e WHERE e.username = l.username AND e.status = 'OK' AND e.criado_em >= ?)
+    ORDER BY CASE WHEN l.status IN ('CONTATADO','RESPONDEU','TRIAL') THEN 0 ELSE 1 END, p.publicado_em DESC LIMIT 40`).all(desde, tresDias);
+  for (const c of candidatos) {
+    if (CONTAS_PROPRIAS.includes(String(c.username).toLowerCase())) continue;
+    const q = qualificar(c, { legenda: c.legenda }); // mesma régua das DMs: fora fornecedores, concorrentes, cursos, perfis grandes
+    if (!q.ok) continue;
+    return c;
+  }
+  return null;
+}
+const ESQUEMA_COMENTARIO = {
+  type: 'object',
+  properties: {
+    pular: { type: 'boolean', description: 'true se o post não permite um comentário genuíno (sem contexto, polêmico, sorteio, só propaganda de revenda)' },
+    comentario: { type: 'string', description: 'O comentário, em português do Brasil, até 140 caracteres' },
+    motivo: { type: 'string', description: 'Uma frase: o detalhe do post em que o comentário se apoia' },
+  },
+  required: ['pular', 'comentario', 'motivo'],
+  additionalProperties: false,
+};
+async function gerarComentario(alvo) {
+  const recentes = db.prepare("SELECT texto FROM engajamentos WHERE tipo='comentario' AND status='OK' ORDER BY id DESC LIMIT 15").all().map((r) => r.texto);
+  const r = await iaMod.gerarJson({
+    system: 'Você escreve comentários de Instagram para a conta @willprintflow, de um maker brasileiro que também vive de impressão 3D. O objetivo é criar relação com outros makers, nunca vender.',
+    prompt: `Escreva UM comentário para o post abaixo.\n\nRegras:\n- Português do Brasil, tom de colega de profissão, natural, até 140 caracteres.\n- Cite um detalhe concreto que ESTÁ na legenda. Não invente nada que a legenda não diga.\n- Termine com uma pergunta curta e genuína sobre o trabalho (processo, material, tempo, lote), para puxar resposta.\n- No máximo 1 emoji. Sem hashtags, sem links, sem @menções.\n- Proibido: citar WilPrintFlow, sistema, software, teste grátis, preço, "link na bio", elogio genérico sozinho ("top", "show").\n- Não repita a estrutura destes comentários recentes: ${JSON.stringify(recentes)}\n- Se não der para comentar com autenticidade, marque pular=true.\n\nPerfil: @${alvo.username} (${alvo.nome || ''}). Bio: ${String(alvo.biografia || '').slice(0, 200)}\nLegenda do post: ${String(alvo.legenda || '').slice(0, 900)}`,
+    schema: ESQUEMA_COMENTARIO,
+    maxTokens: 600,
+    effort: 'low',
+  });
+  const texto = String(r.comentario || '').trim();
+  if (r.pular || !texto) return { pular: true, motivo: r.motivo || 'IA preferiu não comentar' };
+  if (texto.length > 160 || /wilprintflow|sistema|software|gr[aá]tis|link na bio|https?:|#|@/i.test(texto)) return { pular: true, motivo: `comentário fora das regras: ${texto}` };
+  return { texto, motivo: r.motivo };
+}
+// Todo comentário publicado pelo agente vira uma confirmação individual no Telegram e no log (nunca agrupada)
+function confirmarComentarioPublicado({ tipo, username, texto, link, comentarioOriginal = null, verificacao = '' }) {
+  const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const titulo = tipo === 'resposta' ? `↩️ <b>Resposta publicada</b> no nosso post para @${esc(username)}` : `💭 <b>Comentário publicado</b> no post de @${esc(username)}`;
+  const linhas = [titulo];
+  if (comentarioOriginal) linhas.push(`Comentário dele: <i>${esc(String(comentarioOriginal).slice(0, 300))}</i>`);
+  linhas.push(`Nosso texto: <i>${esc(texto)}</i>`);
+  if (verificacao) linhas.push(`✅ ${esc(verificacao)}`);
+  if (link) linhas.push(esc(link));
+  try { telegram.enviar(linhas.join('\n')).catch(() => {}); } catch { /* aviso é opcional */ }
+  registrar('info', 'confirmacao', `${tipo === 'resposta' ? 'Resposta' : 'Comentário'} confirmado para @${username} (${verificacao})`);
+}
+function registrarEngajamento(alvo, tipo, status, { texto = null, erro = null } = {}) {
+  db.prepare('INSERT INTO engajamentos(post_id, permalink, username, lead_id, tipo, texto, status, erro, criado_em) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(alvo.post_id || null, alvo.permalink, alvo.username, alvo.id || null, tipo, texto, status, erro, agora());
+}
+function sinalDeBloqueio(msg) { return /bloqueio de ações|verificação|recaptcha|challenge|Tente novamente mais tarde|Try Again Later|restringimos/i.test(String(msg)); }
+async function engajarUm() {
+  const cfg = obterCfg();
+  if (Number(cfg.engajar) !== 1) return { pulado: 'engajar desligado' };
+  if (!dentroDaJanela(cfg.janela)) return { pulado: 'fora da janela' };
+  const curtidas = engajamentosHoje('curtida');
+  const comentarios = engajamentosHoje('comentario');
+  const podeCurtir = curtidas < cfg.curtir_max_dia;
+  const podeComentar = comentarios < cfg.comentar_max_dia && iaMod.disponivel();
+  if (!podeCurtir && !podeComentar) return { pulado: `tetos do dia atingidos (${curtidas} curtidas, ${comentarios} comentários)` };
+  const alvo = proximoAlvoEngajamento();
+  if (!alvo) return { pulado: 'nenhum post recente de maker para engajar' };
+  const conta = await garantirNavegador('engajar');
+  if (!conta) return { pulado: 'Chrome sem login' };
+  const resumo = { username: alvo.username, curtiu: false, comentou: false };
+  try {
+    if (podeCurtir) {
+      passo = `curtindo o post de @${alvo.username}`;
+      const r = await navegador.curtir(alvo.permalink);
+      registrarEngajamento(alvo, 'curtida', 'OK');
+      resumo.curtiu = !r.ja;
+      passo = `curtiu o post de @${alvo.username} · pausa curta antes do próximo passo`;
+      await new Promise((ok) => setTimeout(ok, 4000 + Math.random() * 6000));
+    }
+    // Comentário em cerca de 1 a cada 3 posts curtidos, respeitando o teto; com as curtidas esgotadas, só comenta
+    const restCurtir = Math.max(1, cfg.curtir_max_dia - curtidas);
+    const restComentar = cfg.comentar_max_dia - comentarios;
+    if (podeComentar && (!podeCurtir || Math.random() < Math.min(1, (restComentar / restCurtir) * 1.2))) {
+      passo = `escrevendo (IA) um comentário para o post de @${alvo.username}`;
+      const c = await gerarComentario(alvo);
+      if (c.pular) { registrarEngajamento(alvo, 'comentario', 'PULADO', { erro: c.motivo }); }
+      else {
+        resumo.textoTentado = c.texto;
+        passo = `comentando no post de @${alvo.username}: "${c.texto}"`;
+        const rc = await navegador.comentar(alvo.permalink, c.texto);
+        registrarEngajamento(alvo, 'comentario', 'OK', { texto: c.texto });
+        resumo.comentou = true;
+        if (alvo.id) db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(alvo.id, 'nota', `Agente comentou no post ${alvo.permalink}: "${c.texto}"`, agora());
+        // Confirmação de todo comentário publicado (pedido do Isaac, 17/09): conferido na página e avisado no Telegram
+        confirmarComentarioPublicado({ tipo: 'comentario', username: alvo.username, texto: c.texto, link: alvo.permalink, verificacao: rc && rc.ja ? 'já estava no post' : 'conferido na página do post' });
+      }
+    }
+    // Rotina completa: quem a gente curte ou comenta passa a ser seguido (dentro do teto de seguir)
+    if (Number(cfg.seguir_ao_engajar) === 1 && Number(cfg.seguir) === 1 && !alvo.seguido_em && seguidosHoje() < cfg.seguir_max_dia) {
+      await new Promise((ok) => setTimeout(ok, 3000 + Math.random() * 5000));
+      try {
+        passo = `seguindo @${alvo.username}`;
+        const s = await navegador.seguir(alvo.username);
+        db.prepare('UPDATE leads SET seguido_em=?, seguir_erro=NULL, atualizado_em=? WHERE id=?').run(agora(), agora(), alvo.id);
+        resumo.seguiu = !s.ja_seguia;
+      } catch (e) {
+        db.prepare('UPDATE leads SET seguir_erro=?, atualizado_em=? WHERE id=?').run(String(e.message).slice(0, 200), agora(), alvo.id);
+        registrar('aviso', 'engajar', `@${alvo.username}: não consegui seguir junto do engajamento (${e.message})`);
+        if (sinalDeBloqueio(e.message) && !/botão não mudou/.test(e.message)) { definirConfig('agente_seguir', 0); registrar('erro', 'seguir', 'Seguir DESLIGADO: o Instagram mostrou sinal de restrição.'); }
+      }
+    }
+    registrar('info', 'engajar', `@${alvo.username}: ${resumo.curtiu ? 'curtiu' : 'curtida já existia ou pulada'}${resumo.comentou ? ', comentou' : ''}${resumo.seguiu ? ' e seguiu' : ''} (${alvo.permalink})`);
+    return resumo;
+  } catch (e) {
+    if (/comando desconhecido/i.test(e.message)) {
+      registrar('aviso', 'engajar', 'A extensão do Chrome está desatualizada (não conhece curtir/comentar). Recarregue "Radar WilPrintFlow · Ponte" em chrome://extensions.');
+      return { pulado: 'extensão desatualizada' };
+    }
+    registrarEngajamento(alvo, resumo.textoTentado ? 'comentario' : 'curtida', 'ERRO', { texto: resumo.textoTentado || null, erro: String(e.message).slice(0, 200) });
+    registrar('erro', 'engajar', `@${alvo.username}: ${e.message}`);
+    if (sinalDeBloqueio(e.message)) { definirConfig('agente_engajar', 0); registrar('erro', 'engajar', 'Engajamento DESLIGADO: o Instagram mostrou sinal de restrição. Revise a conta antes de religar.'); }
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------
+// Ciclo 5 - responder comentários recebidos nos nossos posts (API oficial da Meta)
+// ---------------------------------------------------------------
+function respostasHoje() {
+  const inicioUtc = new Date(`${hojeLocal()}T00:00:00`).toISOString();
+  return db.prepare("SELECT COUNT(*) n FROM engajamentos WHERE tipo='resposta_comentario' AND status='OK' AND criado_em >= ?").get(inicioUtc).n;
+}
+const ESQUEMA_RESPOSTA_COMENTARIO = {
+  type: 'object',
+  properties: {
+    pular: { type: 'boolean', description: 'true para spam, ofensa, propaganda de terceiros ou golpe' },
+    resposta: { type: 'string', description: 'Resposta pública em português do Brasil, até 220 caracteres' },
+    motivo: { type: 'string' },
+  },
+  required: ['pular', 'resposta', 'motivo'],
+  additionalProperties: false,
+};
+async function responderComentariosProprios({ limite = 3 } = {}) {
+  const cfg = obterCfg();
+  const resumo = { respondidos: 0, novos: 0, pulado: null };
+  if (Number(cfg.responder_comentarios) !== 1) { resumo.pulado = 'responder comentários desligado'; return resumo; }
+  if (!dentroDaJanela(cfg.janela)) { resumo.pulado = 'fora da janela'; return resumo; }
+  if (!iaMod.disponivel()) { resumo.pulado = 'IA indisponível'; return resumo; }
+  // Lê os comentários novos dos nossos posts antes de responder
+  try { const r = await coleta.coletarInteracoes(); resumo.novos = r.novos_comentarios || 0; if (r.novos_comentarios) registrar('info', 'comentarios', `${r.novos_comentarios} comentário(s) novo(s) nos nossos posts`); }
+  catch (e) { registrar('aviso', 'comentarios', `Não consegui ler os comentários dos nossos posts: ${e.message}`); }
+  const restante = cfg.responder_max_dia - respostasHoje();
+  if (restante <= 0) { resumo.pulado = 'teto diário de respostas'; return resumo; }
+  const pendentes = db.prepare(`SELECT i.*, m.legenda AS legenda_post FROM interacoes i LEFT JOIN midias m ON m.id = i.midia_id
+    WHERE i.tipo = 'comentario' AND i.respondido = 0 AND i.ocorrido_em >= datetime('now','-7 day')
+      AND lower(i.username) NOT IN ('willprintflow','iwi3dprint')
+    ORDER BY i.ocorrido_em ASC LIMIT ?`).all(Math.min(limite, restante));
+  for (const c of pendentes) {
+    let r;
+    try {
+      r = await iaMod.gerarJson({
+        system: `Você responde comentários no Instagram da @willprintflow (WilPrintFlow). Objetivo: fazer a conversa continuar nos comentários e ser útil. ${iaMod.FATOS_PRODUTO}`,
+        prompt: `Legenda do nosso post: ${String(c.legenda_post || '').slice(0, 600)}\n\nComentário de @${c.username}: "${String(c.texto || '').slice(0, 500)}"\n\nRegras:\n- Português do Brasil, tom de maker conversando com maker, até 220 caracteres, no máximo 1 emoji.\n- Comece mencionando @${c.username}.\n- Se for elogio ou emoji: agradeça de forma específica e faça UMA pergunta sobre como a pessoa faz hoje (preço, fila, refugo, hora-máquina).\n- Se for pergunta sobre o sistema: responda só com os fatos do produto; pode citar o teste grátis em wilprintflowapp.online.\n- Se for crítica: reconheça, responda com calma e objetividade.\n- Nunca invente recursos, preços ou prazos. Sem hashtags.\n- Spam, golpe, ofensa ou propaganda de terceiros: pular=true.`,
+        schema: ESQUEMA_RESPOSTA_COMENTARIO, maxTokens: 600, effort: 'low',
+      });
+    } catch (e) { registrar('aviso', 'comentarios', `IA falhou ao responder @${c.username}: ${e.message}`); continue; }
+    const texto = String(r.resposta || '').trim();
+    if (r.pular || !texto || texto.length > 300) {
+      db.prepare('UPDATE interacoes SET respondido=1, resposta=? WHERE id=?').run(`[pulado] ${r.motivo || ''}`.slice(0, 300), c.id);
+      registrar('info', 'comentarios', `Comentário de @${c.username} não respondido: ${r.motivo || 'fora das regras'}`);
+      continue;
+    }
+    try {
+      const pub = await ig.responderComentario(c.id, texto);
+      // Confere pela API que a resposta existe e está publicada antes de confirmar
+      let verificacao = 'publicada pela API (sem id para conferir)';
+      if (pub && pub.id) {
+        try { const v = await ig.chamar(String(pub.id), { fields: 'id,text,timestamp' }); verificacao = v && v.id ? `conferida pela API (id ${v.id})` : 'API não devolveu a resposta ao conferir'; }
+        catch (e) { verificacao = `não consegui conferir pela API: ${e.message}`; }
+      }
+      confirmarComentarioPublicado({ tipo: 'resposta', username: c.username, texto, link: c.permalink, comentarioOriginal: c.texto, verificacao });
+      db.prepare('UPDATE interacoes SET respondido=1, resposta=? WHERE id=?').run(texto, c.id);
+      db.prepare('INSERT INTO engajamentos(post_id, permalink, username, lead_id, tipo, texto, status, erro, criado_em) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(c.midia_id, c.permalink || '', c.username, c.lead_id, 'resposta_comentario', texto, 'OK', null, agora());
+      resumo.respondidos++;
+      registrar('info', 'comentarios', `Respondeu o comentário de @${c.username}: "${texto}" (${c.permalink || ''})`);
+    } catch (e) {
+      registrar('erro', 'comentarios', `Falha ao responder @${c.username} pela API: ${e.message}`);
+      if (/permission|permiss|#10|#200/i.test(e.message)) { definirConfig('agente_responder_comentarios', 0); registrar('erro', 'comentarios', 'Resposta a comentários DESLIGADA: o token não tem permissão instagram_manage_comments.'); break; }
+    }
+    await new Promise((ok) => setTimeout(ok, 5000 + Math.random() * 5000));
+  }
+  return resumo;
+}
+
+let timer = null;
+let ultimaTentativa = { prospectar: 0, monitorar: 0, engajar: 0, responder: 0 };
+function iniciar() {
+  if (timer) return;
+  sanearEnviosPresos();
+  timer = setInterval(async () => {
+    const cfg = obterCfg();
+    if (cfg.modo === 'desligado' || ocupado) return;
+    try {
+      const r = await enviarPendentes();
+      if (r.enviado) registrar('info', 'agendador', `Envio #${r.enviado} concluído (${enviadosHoje()}/${cfg.max_dia} hoje)`);
+    } catch (e) { registrar('erro', 'agendador', e.message); }
+    const agoraMs = Date.now();
+    if (Number(cfg.seguir) === 1 && agoraMs - (ultimaTentativa.seguir || 0) >= cfg.seguir_cada_min * 60000 && !ocupado) {
+      ultimaTentativa.seguir = agoraMs;
+      try { const r = await seguirContatados({ limite: 1 }); if (r.seguidos) registrar('info', 'agendador', `Seguiu ${r.seguidos} lead (${seguidosHoje()}/${cfg.seguir_max_dia} hoje)`); }
+      catch (e) { registrar('erro', 'agendador', `seguir: ${e.message}`); }
+    }
+    // Aquecimento: intervalo com variação de 0,7x a 1,4x para não parecer relógio
+    if (Number(cfg.engajar) === 1 && !ocupado && agoraMs - ultimaTentativa.engajar >= cfg.engajar_cada_min * 60000 * (ultimaTentativa.fatorEngajar || 1)) {
+      ultimaTentativa.engajar = agoraMs;
+      ultimaTentativa.fatorEngajar = 0.7 + Math.random() * 0.7;
+      ocupado = 'engajar';
+      try { await engajarUm(); } catch { /* já registrado */ } finally { ocupado = null; passo = null; }
+    }
+    // Responder comentários dos nossos posts (API, não usa o Chrome; pode rodar mesmo com o agente ocupado)
+    if (Number(cfg.responder_comentarios) === 1 && agoraMs - ultimaTentativa.responder >= cfg.responder_cada_min * 60000) {
+      ultimaTentativa.responder = agoraMs;
+      try { await responderComentariosProprios({ limite: 3 }); } catch (e) { registrar('erro', 'comentarios', e.message); }
+    }
+    if (agoraMs - ultimaTentativa.monitorar >= cfg.monitorar_cada_min * 60000) {
+      ultimaTentativa.monitorar = agoraMs;
+      try { const r = await monitorar(); if (r.respostas_novas || r.replicas) registrar('info', 'agendador', `Monitoramento: ${r.respostas_novas} resposta(s), ${r.replicas} réplica(s)`); }
+      catch (e) { registrar('erro', 'agendador', `monitorar: ${e.message}`); }
+    }
+    if (agoraMs - ultimaTentativa.prospectar >= cfg.prospectar_cada_min * 60000 && dentroDaJanela(cfg.janela)) {
+      ultimaTentativa.prospectar = agoraMs;
+      try { const f = await followUps({ limite: 3 }); if (f.criados) registrar('info', 'agendador', `Follow-ups com Reel: ${f.criados} de ${f.candidatos} candidatos`); }
+      catch (e) { registrar('erro', 'agendador', `followup: ${e.message}`); }
+      try { const r = await prospectar({ limite: 5 }); registrar('info', 'agendador', `Prospecção: ${r.analisados} posts, ${r.novos_leads} leads novos, ${r.abordagens} abordagens, ${r.descartados} descartados`); }
+      catch (e) { registrar('erro', 'agendador', `prospectar: ${e.message}`); }
+    }
+  }, 60000);
+}
+
+function status() {
+  const cfg = obterCfg();
+  return {
+    modos: MODOS,
+    config: cfg,
+    ocupado,
+    passo: ocupado ? passo : null,
+    navegador: navegador.estado(),
+    conta_logada: contaCache.username,
+    conta_errada: contaErrada.username ? { username: contaErrada.username, desde: contaErrada.desde } : null,
+    ia: iaMod.disponivel(),
+    enviados_hoje: enviadosHoje(),
+    ultimo_envio: ultimoEnvio(),
+    fila: tamanhoFila(),
+    dentro_da_janela: dentroDaJanela(cfg.janela),
+    ultimo_prospectar: obterConfig('agente_ultimo_prospectar'),
+    ultimo_monitorar: obterConfig('agente_ultimo_monitorar'),
+    ultimo_followup: obterConfig('agente_ultimo_followup'),
+    ultimo_seguir: obterConfig('agente_ultimo_seguir'),
+    seguidos_hoje: seguidosHoje(),
+    curtidas_hoje: engajamentosHoje('curtida'),
+    comentarios_hoje: engajamentosHoje('comentario'),
+    ultimo_engajamento: (db.prepare("SELECT username, tipo, texto, status, criado_em FROM engajamentos ORDER BY id DESC LIMIT 1").get() || null),
+    a_seguir: db.prepare("SELECT COUNT(*) n FROM leads WHERE status IN ('CONTATADO','RESPONDEU','TRIAL') AND seguido_em IS NULL").get().n,
+    lote: loteEmAndamento,
+    reels: CATALOGO_REELS.map((r) => ({ chave: r.chave, dor: r.dor, permalink: r.permalink })),
+  };
+}
+
+module.exports = {
+  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
+  registrar, logRecente, abordagemTemplate, followupTemplate, qualificar, garantirNavegador, CATALOGO_REELS,
+};

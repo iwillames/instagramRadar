@@ -1,0 +1,17 @@
+# Segredos: nunca versionar
+.env
+chaves/
+
+# Dados locais (banco, backups, lock, perfil do Chrome)
+dados/
+
+# Dependências e artefatos
+node_modules/
+*.log
+
+# Mídias geradas (vídeos e quadros pesados ficam no OneDrive, não no git)
+relatorios/criativos/*.mp4
+relatorios/criativos/*.png
+
+# Sessão local do Claude
+.claude/settings.local.json

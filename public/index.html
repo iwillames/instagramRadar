@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radar Instagram · WilPrintFlow</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Radar Instagram</h1>
+          <small>WilPrintFlow</small>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item ativo" data-tela="visao">
+          <span class="ico">◔</span> Visão geral
+        </button>
+        <button class="nav-item" data-tela="monitoramento">
+          <span class="ico">#</span> Monitoramento
+          <span class="nav-badge" id="badge-monitor" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tela="leads">
+          <span class="ico">◎</span> Leads
+          <span class="nav-badge quente" id="badge-leads" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tela="agente">
+          <span class="ico">⚡</span> Agente
+          <span class="nav-badge quente" id="badge-agente" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tela="publicacoes">
+          <span class="ico">✎</span> Publicações
+          <span class="nav-badge" id="badge-pub" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tela="videos">
+          <span class="ico">▶</span> Vídeos
+          <span class="nav-badge" id="badge-videos" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tela="conversas">
+          <span class="ico">✉</span> Conversas
+          <span class="nav-badge quente" id="badge-conv" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tela="relatorio">
+          <span class="ico">≣</span> Relatório
+        </button>
+        <button class="nav-item" data-tela="config">
+          <span class="ico">⚙</span> Configurações
+        </button>
+      </nav>
+
+      <div class="sidebar-rodape">
+        <div class="conexao" id="conexao">
+          <span class="dot"></span>
+          <div>
+            <strong id="conexao-titulo">Carregando…</strong>
+            <small id="conexao-sub"></small>
+          </div>
+        </div>
+        <button class="btn btn-primario btn-bloco" id="btn-coletar">Coletar agora</button>
+        <small class="muted" id="coleta-info"></small>
+      </div>
+    </aside>
+
+    <!-- CONTEÚDO -->
+    <main class="conteudo">
+      <div id="alertas" class="alertas"></div>
+
+      <!-- VISÃO GERAL -->
+      <section class="tela ativa" id="tela-visao">
+        <header class="tela-header">
+          <div>
+            <h2>Visão geral</h2>
+            <p class="muted" id="visao-sub">Evolução da audiência e do conteúdo</p>
+          </div>
+          <div class="acoes">
+            <select id="visao-dias" class="select">
+              <option value="14">14 dias</option>
+              <option value="30" selected>30 dias</option>
+              <option value="60">60 dias</option>
+              <option value="90">90 dias</option>
+            </select>
+          </div>
+        </header>
+        <div class="kpis" id="kpis"></div>
+        <div class="card aovivo" id="aovivo">
+          <div class="card-head">
+            <h3><span class="pulso" id="aovivo-pulso"></span> Ao vivo · atividades do gestor</h3>
+            <div class="aovivo-filtros" id="aovivo-filtros">
+              <button class="chip ativo" data-cat="">Tudo</button>
+              <button class="chip" data-cat="dm">DMs</button>
+              <button class="chip" data-cat="lead">Leads</button>
+              <button class="chip" data-cat="engajamento">Engajamento</button>
+              <button class="chip" data-cat="conteudo">Conteúdo</button>
+              <button class="chip" data-cat="erro">Erros</button>
+            </div>
+          </div>
+          <div class="aovivo-agora" id="aovivo-agora"></div>
+          <div class="aovivo-lista" id="aovivo-lista"><div class="muted">Carregando…</div></div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Seguidores</h3><span class="muted" id="graf-seg-legenda"></span></div>
+            <div class="grafico" id="graf-seguidores"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Alcance diário</h3><span class="muted" id="graf-alc-legenda"></span></div>
+            <div class="grafico" id="graf-alcance"></div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Posts que mais engajaram</h3></div>
+            <div id="top-posts" class="lista"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Para fazer hoje</h3></div>
+            <div id="hoje" class="lista"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MONITORAMENTO -->
+      <section class="tela" id="tela-monitoramento">
+        <header class="tela-header">
+          <div>
+            <h2>Monitoramento</h2>
+            <p class="muted">Hashtags, posts públicos aderentes ao ICP e interações recebidas</p>
+          </div>
+        </header>
+        <div class="grid-3-1">
+          <div class="card">
+            <div class="card-head">
+              <h3>Hashtags monitoradas</h3>
+              <span class="muted" id="hashtags-limite"></span>
+            </div>
+            <form id="form-hashtag" class="linha">
+              <input type="text" id="nova-hashtag" placeholder="#novahashtag" class="input" />
+              <button class="btn">Adicionar</button>
+            </form>
+            <div id="hashtags" class="lista compacta"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Interações</h3>
+              <label class="chk"><input type="checkbox" id="int-pendentes" checked /> só sem resposta</label>
+            </div>
+            <div id="interacoes" class="lista"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Posts encontrados</h3>
+            <div class="filtros">
+              <select id="posts-hashtag" class="select"><option value="">Todas as hashtags</option></select>
+              <select id="posts-score" class="select">
+                <option value="0">Qualquer score</option>
+                <option value="15">Score ≥ 15 (frio)</option>
+                <option value="35" selected>Score ≥ 35 (morno)</option>
+                <option value="60">Score ≥ 60 (quente)</option>
+              </select>
+              <label class="chk"><input type="checkbox" id="posts-novos" checked /> só não vistos</label>
+              <input type="search" id="posts-busca" class="input" placeholder="buscar na legenda" />
+              <button class="btn btn-ghost" id="posts-marcar-vistos">Marcar todos como vistos</button>
+            </div>
+          </div>
+          <div id="posts" class="lista"></div>
+        </div>
+      </section>
+
+      <!-- LEADS -->
+      <section class="tela" id="tela-leads">
+        <header class="tela-header">
+          <div>
+            <h2>Leads</h2>
+            <p class="muted">Prospecção: quem interagiu, quem foi citado e quem você adicionou</p>
+          </div>
+          <div class="acoes">
+            <form id="form-lead" class="linha">
+              <input type="text" id="novo-lead" class="input" placeholder="@usuario para adicionar" />
+              <button class="btn">Adicionar lead</button>
+            </form>
+          </div>
+        </header>
+        <div class="chips" id="leads-status"></div>
+        <div class="card">
+          <div class="card-head">
+            <div class="filtros">
+              <select id="leads-class" class="select">
+                <option value="">Todas as classificações</option>
+                <option value="QUENTE">Quente</option>
+                <option value="MORNO">Morno</option>
+                <option value="FRIO">Frio</option>
+                <option value="FORA">Fora do perfil</option>
+              </select>
+              <select id="leads-origem" class="select">
+                <option value="">Todas as origens</option>
+                <option value="comentario">Comentou</option>
+                <option value="marcacao">Marcou</option>
+                <option value="mencao">Mencionou</option>
+                <option value="hashtag">Hashtag</option>
+                <option value="manual">Manual</option>
+              </select>
+              <select id="leads-ordem" class="select">
+                <option value="score">Maior score</option>
+                <option value="recentes">Mais recentes</option>
+                <option value="atualizados">Atualizados</option>
+                <option value="seguidores">Mais seguidores</option>
+              </select>
+              <input type="search" id="leads-busca" class="input" placeholder="buscar @, nome ou bio" />
+            </div>
+            <span class="muted" id="leads-total"></span>
+          </div>
+          <div class="tabela-wrap">
+            <table class="tabela" id="tabela-leads">
+              <thead>
+                <tr><th>Lead</th><th>Classificação</th><th>Score</th><th>Origem</th><th>Seguidores</th><th>Status</th><th>Atualizado</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- PUBLICAÇÕES -->
+      <section class="tela" id="tela-publicacoes">
+        <header class="tela-header">
+          <div>
+            <h2>Publicações</h2>
+            <p class="muted">Agende e publique fotos e Reels pela API oficial. A mídia precisa estar numa URL pública (JPEG ou MP4).</p>
+          </div>
+          <div class="acoes"><span class="muted" id="pub-limite"></span></div>
+        </header>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Nova publicação</h3>
+              <button class="btn btn-ghost" id="pub-sugerir" type="button">Sugerir legenda</button>
+            </div>
+            <form id="form-publicacao" class="form">
+              <div class="linha">
+                <select id="pub-tipo" class="select">
+                  <option value="IMAGE">Foto (JPEG por URL)</option>
+                  <option value="REELS">Reels (MP4 por URL)</option>
+                </select>
+                <input type="url" id="pub-midia-url" class="input" placeholder="https://… (URL pública da imagem JPEG ou do vídeo MP4)" />
+              </div>
+              <div id="pub-preview" class="pub-preview" hidden><img alt="pré-visualização" referrerpolicy="no-referrer" /></div>
+              <textarea id="pub-legenda" rows="9" class="input" placeholder="Legenda (até 2.200 caracteres, hashtags inclusas)"></textarea>
+              <div class="linha wrap">
+                <label class="chk">Agendar para <input type="datetime-local" id="pub-quando" class="input" style="width:auto" /></label>
+                <span class="muted" id="pub-contador">0 / 2200</span>
+              </div>
+              <div class="linha wrap">
+                <button class="btn btn-primario" data-pub-acao="agendar">Agendar</button>
+                <button class="btn" type="button" data-pub-acao="rascunho">Salvar rascunho</button>
+                <button class="btn btn-ghost" type="button" data-pub-acao="testar">Testar sem publicar</button>
+              </div>
+              <p class="muted">"Testar sem publicar" cria o container na Meta e mostra se a mídia e a legenda foram aceitas. Nada aparece no perfil.</p>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Fila e histórico</h3></div>
+            <div id="publicacoes" class="lista"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VÍDEOS (Higgsfield) -->
+      <section class="tela" id="tela-videos">
+        <header class="tela-header">
+          <div>
+            <h2>Vídeos</h2>
+            <p class="muted">Gera o vídeo do produto na Higgsfield e transforma em Reel. O quadro inicial sai na identidade da marca; o prompt de vídeo descreve o movimento da câmera.</p>
+          </div>
+          <div class="acoes"><span class="muted" id="video-estado"></span></div>
+        </header>
+        <div id="video-aviso" class="alerta aviso" hidden></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Novo vídeo</h3>
+              <button class="btn btn-ghost" id="video-roteiro" type="button">Sugerir roteiro</button>
+            </div>
+            <form id="form-video" class="form">
+              <label>Quadro inicial <small class="muted">(descreva a cena; deixe a URL vazia para a Higgsfield gerar)</small>
+                <textarea id="video-prompt-imagem" rows="5" class="input" placeholder="Ex.: Vertical 9:16. Bancada de print farm com três impressoras 3D pretas imprimindo peças laranjas…"></textarea>
+              </label>
+              <label>Ou use uma imagem pronta (URL pública)
+                <input type="url" id="video-imagem-url" class="input" placeholder="https://… (pula a geração da imagem)" />
+              </label>
+              <label>Animação <small class="muted">(movimento de câmera e da cena)</small>
+                <textarea id="video-prompt" rows="3" class="input" placeholder="Ex.: Câmera desliza lentamente para a direita enquanto os bicos imprimem camada por camada."></textarea>
+              </label>
+              <div class="linha wrap">
+                <select id="video-modelo" class="select"></select>
+                <button class="btn btn-primario">Gerar vídeo</button>
+              </div>
+              <p class="muted" id="video-custo-info">A geração leva alguns minutos e consome créditos da sua conta Higgsfield. O custo é conferido antes de gerar. Nada é publicado automaticamente.</p>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Biblioteca</h3></div>
+            <div id="videos" class="lista"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head">
+            <div><h3>Fábrica de Reels (grafo)</h3><p class="muted">Um clique: escolhe a próxima dor do ranking → IA escreve o roteiro e um supervisor confere → quadro com supervisor visual → vídeo → publica no Instagram e no TikTok → entra no catálogo do agente.</p></div>
+            <div class="linha wrap">
+              <select id="fab-dor" class="select"><option value="">Próxima dor sem Reel</option></select>
+              <select id="fab-modelo" class="select"></select>
+              <label class="linha"><input type="checkbox" id="fab-publicar" checked/> publicar nos dois</label>
+              <button class="btn btn-primario" id="fab-gerar" type="button">Gerar próximo Reel</button>
+            </div>
+          </div>
+          <div id="fab-execucoes" class="lista compacta"></div>
+        </div>
+      </section>
+
+      <!-- AGENTE -->
+      <section class="tela" id="tela-agente">
+        <header class="tela-header">
+          <div>
+            <h2>Agente de prospecção</h2>
+            <p class="muted">Encontra quem vende impressão 3D nas hashtags, escreve a abordagem, envia pelo Chrome dedicado e acompanha as respostas. Em <b>copiloto</b> você aprova cada DM com um clique; em <b>autônomo</b> ele envia sozinho dentro dos limites.</p>
+          </div>
+          <div class="acoes">
+            <button class="btn" id="agente-abrir" type="button">Abrir Chrome do agente</button>
+            <button class="btn" id="agente-prospectar" type="button">Prospectar agora</button>
+            <button class="btn" id="agente-monitorar" type="button">Ler respostas</button>
+            <button class="btn" id="agente-followup" type="button">Follow-ups com Reel</button>
+            <button class="btn" id="agente-seguir" type="button">Seguir contatados</button>
+          </div>
+        </header>
+        <div id="agente-aviso" class="alerta aviso" hidden></div>
+        <div class="kpis" id="agente-kpis"></div>
+        <div class="grid-2" style="margin-top:16px">
+          <div class="card">
+            <div class="card-head"><h3>Fila de envios</h3>
+              <div class="linha wrap">
+                <span class="muted" id="agente-fila-info"></span>
+                <button class="btn btn-mini" id="fila-aprovar-todos" type="button">Aprovar todos</button>
+                <button class="btn btn-mini btn-primario" id="fila-enviar-todos" type="button">Enviar todos agora</button>
+                <button class="btn btn-mini" id="agente-piloto" type="button">Ligar piloto automático</button>
+              </div>
+            </div>
+            <div id="agente-lote" class="muted" hidden></div>
+            <div id="envios" class="lista"></div>
+          </div>
+          <div>
+            <div class="card">
+              <div class="card-head"><h3>Configuração</h3></div>
+              <form id="form-agente" class="form">
+                <label>Modo
+                  <select id="ag-modo" class="select">
+                    <option value="desligado">Desligado</option>
+                    <option value="copiloto">Copiloto — eu aprovo cada DM, o agente envia</option>
+                    <option value="autonomo">Autônomo — aprova e envia sozinho (dentro dos limites)</option>
+                  </select>
+                </label>
+                <div class="linha wrap">
+                  <label>DMs por dia <input type="number" id="ag-max-dia" class="input" min="0" max="30" style="width:90px"/></label>
+                  <label>Intervalo mín. (min) <input type="number" id="ag-intervalo" class="input" min="1" max="240" style="width:90px"/></label>
+                  <label>Janela (HH:MM-HH:MM) <input type="text" id="ag-janela" class="input" placeholder="09:00-21:00" style="width:130px"/></label>
+                </div>
+                <div class="linha wrap">
+                  <label>Prospectar a cada (min) <input type="number" id="ag-prospectar" class="input" min="10" style="width:90px"/></label>
+                  <label>Ler respostas a cada (min) <input type="number" id="ag-monitorar" class="input" min="5" style="width:90px"/></label>
+                  <label>Máx. na fila <input type="number" id="ag-max-fila" class="input" min="1" max="50" style="width:90px"/></label>
+                </div>
+                <div class="linha wrap">
+                  <label>Conta esperada <input type="text" id="ag-conta" class="input" placeholder="willprintflow" style="width:160px"/></label>
+                  <label>Posts de até (dias) <input type="number" id="ag-dias" class="input" min="1" max="90" style="width:90px"/></label>
+                </div>
+                <label class="linha"><input type="checkbox" id="ag-responder-auto"/> No modo autônomo, responder leads sozinho (senão a réplica entra na fila para aprovação)</label>
+                <label class="linha"><input type="checkbox" id="ag-visivel"/> Janela do Chrome visível</label>
+                <div class="linha"><button class="btn btn-primario">Salvar</button><span class="muted">O agente confere a cada 60 s o que está aprovado.</span></div>
+              </form>
+            </div>
+            <div class="card" style="margin-top:16px">
+              <div class="card-head"><h3>Atividade</h3></div>
+              <div id="agente-log" class="lista compacta"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONVERSAS -->
+      <section class="tela" id="tela-conversas">
+        <header class="tela-header">
+          <div>
+            <h2>Conversas</h2>
+            <p class="muted">Direct da conta: responda quem escreveu ou comentou. A API não permite iniciar conversa com quem nunca falou com a conta.</p>
+          </div>
+          <div class="acoes"><button class="btn" id="conv-sincronizar">Sincronizar Direct</button></div>
+        </header>
+        <div id="conv-aviso" class="alerta aviso" hidden></div>
+        <div class="grid-3-1">
+          <div class="card">
+            <div class="card-head"><h3>Caixa de entrada</h3><span class="muted" id="conv-total"></span></div>
+            <div id="conversas" class="lista compacta"></div>
+          </div>
+          <div class="card chat">
+            <div class="card-head" id="chat-cab"><h3>Selecione uma conversa</h3></div>
+            <div id="chat-msgs" class="chat-msgs"><div class="vazio">As mensagens aparecem aqui.</div></div>
+            <form id="form-chat" class="chat-form" hidden>
+              <textarea id="chat-texto" class="input" rows="3" placeholder="Escreva a resposta"></textarea>
+              <div class="linha">
+                <button class="btn btn-ghost" type="button" id="chat-sugerir">Sugerir resposta</button>
+                <span class="muted" id="chat-fonte"></span>
+                <button class="btn btn-primario" style="margin-left:auto">Enviar</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- RELATÓRIO -->
+      <section class="tela" id="tela-relatorio">
+        <header class="tela-header">
+          <div>
+            <h2>Relatório de status</h2>
+            <p class="muted">Audiência, conteúdo, prospecção e pendências</p>
+          </div>
+          <div class="acoes">
+            <select id="rel-dias" class="select">
+              <option value="1">Hoje</option>
+              <option value="7" selected>7 dias</option>
+              <option value="30">30 dias</option>
+            </select>
+            <button class="btn btn-ghost" id="rel-copiar">Copiar Markdown</button>
+            <button class="btn btn-ghost" id="rel-ia">Leitura executiva (IA)</button>
+          </div>
+        </header>
+        <div id="rel-ia-texto" class="card destaque" hidden></div>
+        <div id="relatorio"></div>
+      </section>
+
+      <!-- CONFIGURAÇÕES -->
+      <section class="tela" id="tela-config">
+        <header class="tela-header">
+          <div>
+            <h2>Configurações</h2>
+            <p class="muted">Conexão com a Meta, perfil de cliente ideal e coleta</p>
+          </div>
+        </header>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Conexão com o Instagram</h3></div>
+            <div id="cfg-conexao"></div>
+            <form id="form-token" class="form">
+              <label>Token de acesso da Meta
+                <textarea id="cfg-token" rows="3" class="input" placeholder="Cole aqui o token gerado no Graph API Explorer"></textarea>
+              </label>
+              <div class="linha">
+                <button class="btn btn-primario">Conectar conta</button>
+                <button class="btn btn-ghost" type="button" id="btn-validar-token">Validar</button>
+                <button class="btn btn-ghost" type="button" id="btn-renovar-token">Renovar</button>
+                <button class="btn btn-perigo" type="button" id="btn-desconectar">Desconectar</button>
+              </div>
+            </form>
+            <form id="form-app-secret" class="form" style="margin-top:14px">
+              <label>Segredo do app <small class="muted">(converte o token em 60 dias e permite renovação automática)</small>
+                <input type="password" id="cfg-app-secret" class="input" autocomplete="off"
+                       placeholder="Chave Secreta do app na Meta: Configurações do app → Básico → Mostrar" />
+              </label>
+              <div class="linha"><button class="btn">Salvar segredo e converter token</button></div>
+            </form>
+            <details class="ajuda">
+              <summary>Como gerar o token</summary>
+              <ol>
+                <li>Conta Instagram profissional vinculada a uma Página do Facebook.</li>
+                <li>App em developers.facebook.com (tipo Empresa) com os produtos Instagram e Login do Facebook para Empresas.</li>
+                <li>No Graph API Explorer, gere o token com: instagram_basic, instagram_manage_insights, instagram_manage_comments, pages_show_list, pages_read_engagement, business_management.</li>
+                <li>Cole acima. Com META_APP_ID e META_APP_SECRET no .env, o token vira de longa duração e é renovado automaticamente.</li>
+              </ol>
+            </details>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Coleta</h3></div>
+            <div id="cfg-coleta"></div>
+            <div class="linha wrap">
+              <button class="btn btn-ghost" data-coleta="conta">Conta</button>
+              <button class="btn btn-ghost" data-coleta="hashtags">Hashtags</button>
+              <button class="btn btn-ghost" data-coleta="interacoes">Interações</button>
+              <button class="btn btn-ghost" data-coleta="leads">Enriquecer leads</button>
+              <button class="btn btn-ghost" data-coleta="ia">Classificar (IA)</button>
+            </div>
+            <h4>Últimas coletas</h4>
+            <div id="cfg-coletas" class="lista compacta"></div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Perfil de cliente ideal (ICP)</h3>
+              <button class="btn btn-ghost" id="icp-restaurar">Restaurar padrão</button>
+            </div>
+            <form id="form-icp" class="form">
+              <div class="grid-2">
+                <label>Palavras que pontuam <small class="muted">(uma por linha: termo:peso)</small>
+                  <textarea id="icp-palavras" rows="12" class="input mono"></textarea>
+                </label>
+                <label>Palavras que descontam <small class="muted">(termo:-peso)</small>
+                  <textarea id="icp-negativas" rows="12" class="input mono"></textarea>
+                </label>
+              </div>
+              <div class="grid-5">
+                <label>Quente ≥ <input type="number" id="icp-quente" class="input" /></label>
+                <label>Morno ≥ <input type="number" id="icp-morno" class="input" /></label>
+                <label>Frio ≥ <input type="number" id="icp-frio" class="input" /></label>
+                <label>Seguidores mín. <input type="number" id="icp-seg-min" class="input" /></label>
+                <label>Seguidores máx. <input type="number" id="icp-seg-max" class="input" /></label>
+              </div>
+              <div class="linha">
+                <button class="btn btn-primario">Salvar e recalcular leads</button>
+              </div>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>IA, webhook e publicação</h3></div>
+            <div id="cfg-extras"></div>
+            <h4>Conta Higgsfield (MCP — usa os créditos do seu plano)</h4>
+            <div class="linha wrap" id="hf-mcp-bloco">
+              <span class="muted" id="hf-mcp-estado">…</span>
+              <button class="btn btn-primario" type="button" id="btn-hf-mcp-conectar">Conectar conta Higgsfield</button>
+              <button class="btn btn-ghost" type="button" id="btn-hf-mcp-desconectar" hidden>Desconectar</button>
+            </div>
+            <div class="linha wrap" id="tiktok-bloco" style="margin-top:8px">
+              <span class="muted" id="tiktok-estado">TikTok: …</span>
+              <button class="btn" type="button" id="btn-tiktok-conectar">Conectar TikTok</button>
+            </div>
+            <h4>Higgsfield API Cloud (reserva — saldo separado)</h4>
+            <form id="form-higgsfield" class="form">
+              <input type="password" id="cfg-hf" class="input" autocomplete="off" placeholder="KEY_ID:KEY_SECRET gerado em cloud.higgsfield.ai/api-keys" />
+              <div class="linha"><button class="btn">Salvar credenciais da Higgsfield</button><button class="btn btn-ghost" type="button" id="btn-hf-remover">Remover</button></div>
+            </form>
+            <h4>Publicar imagem</h4>
+            <form id="form-publicar" class="form">
+              <input type="url" id="pub-url" class="input" placeholder="URL pública da imagem (JPEG)" />
+              <textarea id="pub-legenda" rows="3" class="input" placeholder="Legenda"></textarea>
+              <div class="linha"><button class="btn">Publicar no Instagram</button></div>
+            </form>
+            <h4>Demonstração</h4>
+            <div class="linha">
+              <button class="btn btn-ghost" id="btn-demo">Carregar demonstração</button>
+              <button class="btn btn-ghost" id="btn-demo-limpar">Limpar dados</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- DRAWER DO LEAD -->
+    <div class="drawer-fundo" id="drawer-fundo" hidden></div>
+    <aside class="drawer" id="drawer" hidden>
+      <div id="drawer-conteudo"></div>
+    </aside>
+
+    <div class="toasts" id="toasts"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
