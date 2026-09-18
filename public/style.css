@@ -314,3 +314,11 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .aovivo-titulo { font-size: 13px; font-weight: 600; }
 .aovivo-texto { font-size: 12.5px; color: var(--text-soft); word-break: break-word; }
 .aovivo-texto a { color: var(--laranja); text-decoration: none; }
+
+/* Funil de vendas */
+.funil-linha { display: grid; grid-template-columns: 150px 1fr 230px; gap: 12px; align-items: center; padding: 7px 0; }
+.funil-nome { font-weight: 600; }
+.funil-barra { background: rgba(255,255,255,.06); border-radius: 6px; height: 18px; overflow: hidden; }
+.funil-barra span { display: block; height: 100%; background: var(--laranja); border-radius: 6px; }
+.funil-num { text-align: right; font-size: 13.5px; }
+@media (max-width: 700px) { .funil-linha { grid-template-columns: 1fr; gap: 4px; } .funil-num { text-align: left; } }

@@ -74,7 +74,7 @@ function navegar(tela) {
 }
 $$('.nav-item').forEach((b) => b.addEventListener('click', () => navegar(b.dataset.tela)));
 async function carregarTela(tela) {
-  const fn = { visao: carregarVisao, monitoramento: carregarMonitoramento, leads: carregarLeads, agente: carregarAgente, publicacoes: carregarPublicacoes, videos: carregarVideos, conversas: carregarConversas, relatorio: carregarRelatorio, config: async () => { await carregarConfig(); await carregarHfMcp(); carregarTiktok(); } }[tela];
+  const fn = { visao: carregarVisao, monitoramento: carregarMonitoramento, leads: carregarLeads, agente: carregarAgente, publicacoes: carregarPublicacoes, videos: carregarVideos, conversas: carregarConversas, funil: carregarFunil, relatorio: carregarRelatorio, config: async () => { await carregarConfig(); await carregarHfMcp(); carregarTiktok(); } }[tela];
   if (fn) await fn().catch((e) => toast(e.message, 'erro'));
 }
 
@@ -850,6 +850,29 @@ document.addEventListener('click', async (ev) => {
 // ---------------------------------------------------------------
 let agenteTimer = null;
 const rotuloModo = (m) => ({ desligado: 'Desligado', copiloto: 'Copiloto', autonomo: 'Autônomo' }[m] || m);
+// ---------------------------------------------------------------
+// Funil de vendas do Direct + teste A/B de abertura
+// ---------------------------------------------------------------
+async function carregarFunil() {
+  const sel = document.getElementById('funil-dias');
+  if (sel && !sel.dataset.ligado) { sel.dataset.ligado = '1'; sel.addEventListener('change', carregarFunil); }
+  const d = await api(`/api/funil?dias=${sel ? sel.value : 30}`);
+  const topo = Math.max(1, d.funil.etapas[0].n);
+  document.getElementById('funil-etapas').innerHTML = d.funil.etapas.map((e) => `
+    <div class="funil-linha"><div class="funil-nome">${esc(e.nome)}</div>
+      <div class="funil-barra"><span style="width:${Math.max(2, Math.round((e.n / topo) * 100))}%"></span></div>
+      <div class="funil-num"><b>${e.n}</b>${e.taxa === null ? '' : ` <span class="muted">${e.taxa}% da etapa anterior</span>`}</div></div>`).join('');
+  document.getElementById('funil-nota').textContent = `${d.funil.followups} follow-up(s) no período. Trial e cliente são marcados à mão no lead: o Radar ainda não enxerga os cadastros do sistema.`;
+  const ab = d.ab;
+  document.getElementById('funil-ab').innerHTML = `<p><b>${esc(ab.leitura)}</b></p>
+    <table class="tabela"><thead><tr><th>Variante</th><th>Enviadas</th><th>Responderam</th><th>Taxa</th><th>Tamanho médio</th></tr></thead><tbody>
+    ${ab.variantes.map((v) => `<tr><td>${esc(v.variante === 'A' ? 'A · dor primeiro (controle)' : v.variante === 'B' ? 'B · pergunta primeiro' : v.variante === 'T' ? 'T · template sem IA' : v.variante)}</td><td>${v.enviadas}</td><td>${v.responderam || 0}</td><td><b>${v.taxa}%</b></td><td>${v.tamanho_medio || '-'} car.</td></tr>`).join('')}
+    </tbody></table><p class="muted">Na fila: ${ab.na_fila.map((f) => `${esc(f.variante)} ${f.n}`).join(' · ') || 'nada'}. Cada lead fica sempre na mesma variante (id par = A, ímpar = B).</p>`;
+  document.getElementById('funil-conversa').innerHTML = d.funil.em_conversa.map((l) => `
+    <div class="item compacto"><div class="corpo"><div class="titulo">@${esc(l.username)} ${badge(l.status)} ${l.recebeu_link ? '<span class="tag">recebeu o link</span>' : '<span class="tag">sem link ainda</span>'}</div>
+      <div class="texto">${esc(l.ultima_resposta || '')}</div></div><a class="btn btn-mini" href="https://www.instagram.com/${esc(l.username)}/" target="_blank" rel="noopener">perfil ↗</a></div>`).join('') || '<div class="vazio">Nenhum lead em conversa ainda.</div>';
+}
+
 async function carregarAgente() {
   const [d, envios] = await Promise.all([api('/api/agente'), api('/api/envios?limite=80')]);
   const c = d.config;

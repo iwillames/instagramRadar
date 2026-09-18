@@ -380,6 +380,9 @@ function migrar() {
     video_id TEXT PRIMARY KEY, url TEXT, descricao TEXT, visualizacoes INTEGER, fixado INTEGER DEFAULT 0,
     publicacao_id INTEGER, primeira_coleta TEXT, coletado_em TEXT
   )`);
+  // Teste A/B de abertura das DMs: variante usada em cada abordagem (A controle, B pergunta primeiro, T template sem IA)
+  const env = db.prepare('PRAGMA table_info(envios)').all().map((c) => c.name);
+  if (!env.includes('variante')) db.exec('ALTER TABLE envios ADD COLUMN variante TEXT');
   // Clipes reais enviados pelo Isaac no Telegram (arquivo em dados/clipes, fora do git)
   db.exec(`CREATE TABLE IF NOT EXISTS clipes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, arquivo TEXT, descricao TEXT, tamanho INTEGER, duracao INTEGER,

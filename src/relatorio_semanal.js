@@ -6,6 +6,7 @@
 // ============================================================
 const { db, obterConfig } = require('./db');
 const orcamento = require('./orcamento');
+const funilMod = require('./funil');
 
 let d = null;
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -57,6 +58,10 @@ async function montar() {
     `🔎 leads novos: ${x.leadsNovos} · 🔥 em conversa/trial/cliente: ${x.quentes}`,
     `❤️ ${x.curtidas} curtidas · 💭 ${x.comentarios} comentários · ➕ ${x.seguidos} seguidos · ↩️ ${x.respostasComentarios} respostas nos nossos posts`,
     '',
+    '<b>Funil (30 dias)</b>',
+    funilMod.funil({ dias: 30 }).etapas.map((e) => `${e.nome} ${e.n}${e.taxa === null ? '' : ` (${e.taxa}%)`}`).join(' → '),
+    `🧪 Teste A/B: ${funilMod.testeAB().leitura}`,
+    '',
     '<b>Audiência</b>',
     `📸 Instagram: <b>${x.ig.agora ?? '?'}</b> seguidores (${sinal(x.ig.delta)} na semana)`,
     `🎵 TikTok: <b>${x.tt.agora ?? '?'}</b> seguidores (${sinal(x.tt.delta)} na semana) · ${x.tt.curtidas ?? '?'} curtidas no total`,
@@ -83,6 +88,11 @@ async function enviar(chatId = null) {
 
 function iniciar(deps) {
   d = deps;
+  d.telegram.registrarComando('funil', ({ chatId }) => {
+    const f = funilMod.funil({ dias: 30 }); const ab = funilMod.testeAB();
+    const linhas = ['▽ <b>Funil do Direct · 30 dias</b>', ...f.etapas.map((e) => `${esc(e.nome)}: <b>${e.n}</b>${e.taxa === null ? '' : ` · ${e.taxa}% da etapa anterior`}`), '', '🧪 <b>Teste A/B de abertura</b>', esc(ab.leitura), ...ab.variantes.map((v) => `${esc(v.variante)}: ${v.enviadas} enviadas · ${v.responderam || 0} responderam · <b>${v.taxa}%</b>`), '', ...(f.em_conversa.slice(0, 8).map((l) => `💬 @${esc(l.username)} · ${esc(l.status)}${l.recebeu_link ? ' · recebeu o link' : ''}`))];
+    return d.telegram.enviar(linhas.join('\n'), { chatId });
+  }, { ajuda: 'funil do Direct (abordados → clientes) e resultado do teste A/B', secao: 'Relatórios' });
   d.telegram.registrarComando('relatorio_semanal', ({ chatId }) => enviar(chatId), { ajuda: 'relatório da semana (prospecção, audiência, conteúdo, créditos, plano)', secao: 'Relatórios' });
   setInterval(() => {
     const x = new Date();

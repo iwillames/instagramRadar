@@ -40,6 +40,8 @@ const PADROES = {
   video_diario: 0, video_diario_hora: '18:30', video_diario_publicar: '19:30', video_diario_modelo: 'kling3_0_10s',
   // Linha "Negócio de impressão 3D" para o TikTok: ter/qui 12:30 e sáb 11:00, com aprovação no Telegram (18/09/2026)
   tiktok_negocio: 0,
+  // Teste A/B de abertura das DMs (1 = metade dos leads recebe a variante B "pergunta primeiro")
+  teste_ab: 1,
 };
 
 // Reels publicados (vídeos do produto) — usados como segundo toque e como gancho por segmento.
@@ -273,6 +275,8 @@ function followupTemplate(lead) {
 // Sem IA: template + regras fixas (qualificar) — sem supervisão.
 const MAX_RODADAS_SUPERVISAO = 2;
 async function gerarAbordagem(lead, post) {
+  // Teste A/B: metade dos leads para cada abertura, fixo por lead (id par = A, ímpar = B)
+  const variante = Number(obterCfg().teste_ab) === 1 && Number(lead.id) % 2 === 1 ? 'B' : 'A';
   const seg = segmentoDe(`${lead.biografia || ''} ${limpar(post && post.legenda)}`);
   const reel = reelParaSegmento(seg);
   if (iaMod.disponivel()) {
@@ -282,12 +286,12 @@ async function gerarAbordagem(lead, post) {
     let contexto = base;
     let texto = null; let ultimaAvaliacao = null;
     for (let rodada = 1; rodada <= MAX_RODADAS_SUPERVISAO; rodada++) {
-      try { texto = await iaMod.mensagemAbordagem(lead, contexto); }
+      try { texto = await iaMod.mensagemAbordagem(lead, contexto, variante); }
       catch (e) { registrar('aviso', 'prospectar', `IA falhou ao escrever abordagem (@${lead.username}): ${e.message}; usando template.`); texto = null; break; }
       if (!texto || texto.length < 60) { texto = null; break; }
-      try { ultimaAvaliacao = await iaMod.supervisionar({ tipo: 'abordagem', texto, lead, contexto: base }); }
+      try { ultimaAvaliacao = await iaMod.supervisionar({ tipo: 'abordagem', texto, lead, contexto: base, variante }); }
       catch (e) { registrar('aviso', 'prospectar', `Supervisor falhou (@${lead.username}): ${e.message}; aceitando o texto do redator.`); return { texto, gerado_por: 'ia', segmento: seg, reel: reel.chave, supervisao: 'indisponível' }; }
-      if (ultimaAvaliacao.aprovado) return { texto, gerado_por: 'ia', segmento: seg, reel: reel.chave, supervisao: `aprovado na rodada ${rodada}` };
+      if (ultimaAvaliacao.aprovado) return { texto, gerado_por: 'ia', segmento: seg, reel: reel.chave, variante, supervisao: `aprovado na rodada ${rodada}` };
       if (ultimaAvaliacao.lead_e_cliente === false) {
         return { descartar: true, motivo: `supervisor: não é cliente — ${ultimaAvaliacao.motivo}` };
       }
@@ -299,7 +303,26 @@ async function gerarAbordagem(lead, post) {
     }
   }
   const t = abordagemTemplate(lead, post);
-  return { texto: t.texto, gerado_por: 'template', segmento: t.segmento, reel: t.reel };
+  return { texto: t.texto, gerado_por: 'template', segmento: t.segmento, reel: t.reel, variante: 'T' };
+}
+// Grava a variante do teste A/B na abordagem recém-enfileirada deste lead
+function marcarVariante(leadId, variante) {
+  try { db.prepare("UPDATE envios SET variante=? WHERE id=(SELECT MAX(id) FROM envios WHERE lead_id=? AND tipo='abordagem')").run(variante || 'A', leadId); } catch { /* coluna nova: nunca derruba a prospecção */ }
+}
+// Chama o Isaac no Telegram quando o lead quer falar com ele. No máximo um acionamento por lead a cada 24 h.
+function acionarIsaac(lead, mensagens, { motivo = '', resumo = '', urgencia = 'normal' } = {}) {
+  const chave = `agente_acionado_${lead.id}`;
+  const ultimo = Date.parse(obterConfig(chave) || 0) || 0;
+  if (Date.now() - ultimo < 24 * 3600000) return false;
+  definirConfig(chave, agora());
+  const e = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const trecho = (mensagens || []).slice(-6).map((m) => `${m.lado === 'nos' ? '🟠 nós' : '👤 lead'}: ${e(String(m.texto).slice(0, 220))}`).join('\n');
+  const texto = [`${urgencia === 'alta' ? '🚨' : '🙋'} <b>@${e(lead.username)} quer falar com você</b>`, e(resumo), `<i>Motivo: ${e(motivo)}</i>`, '', trecho, '', `Abrir a conversa: https://ig.me/m/${e(lead.username)}`, 'O agente respondeu que você vai falar com ele e não manda mais nada sobre esse assunto.'].filter((l) => l !== null).join('\n');
+  try { telegram.enviar(texto).catch(() => {}); } catch { /* aviso é opcional */ }
+  try { db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(lead.id, 'nota', `Agente acionou o Isaac no Telegram: ${motivo}`, agora()); } catch { /* ignora */ }
+  try { leads.atualizarLead(lead.id, { proximo_passo: 'Isaac assume a conversa (lead pediu contato humano)' }); } catch { /* ignora */ }
+  registrar('info', 'monitorar', `Isaac acionado no Telegram: @${lead.username} · ${motivo}`);
+  return true;
 }
 async function gerarResposta(lead, historico) {
   const ultima = [...historico].reverse().find((m) => m.lado === 'lead');
@@ -423,6 +446,7 @@ async function prospectar({ limite = 5 } = {}) {
       const status = cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
       db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
         .run(lead.id, lead.username, 'abordagem', ab.texto, `${q.motivo} · post ${post.permalink}${ab.supervisao ? ` · supervisor: ${ab.supervisao}` : ''}`, status, ab.gerado_por, agora());
+      marcarVariante(lead.id, ab.variante);
       leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
       resumo.abordagens++; vagas--;
       registrar('info', 'prospectar', `@${lead.username} qualificado (${q.motivo}) → abordagem ${status} (${ab.gerado_por}${ab.supervisao ? `, ${ab.supervisao}` : ''})`);
@@ -459,6 +483,7 @@ async function prospectarInteracoes(cfg, vagas) {
       .run(lead.id, lead.username, 'abordagem', ab.texto, `interagiu com a gente (${lead.origem}${lead.origem_detalhe ? ` · ${lead.origem_detalhe}` : ''})`, status, ab.gerado_por, agora());
     leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
     resumo.abordagens++; vagas--;
+    marcarVariante(lead.id, ab.variante);
     registrar('info', 'prospectar', `@${lead.username} (${lead.origem}) → abordagem ${status}`);
   }
   return resumo;
@@ -801,14 +826,22 @@ async function monitorar() {
       }
       const jaTem = db.prepare("SELECT id FROM envios WHERE lead_id=? AND tipo='resposta' AND status IN ('PENDENTE','APROVADO')").get(lead.id);
       if (jaTem) continue;
-      // Trava anti-loop: no máximo 1 réplica por lead a cada 12 h
-      const recente = db.prepare("SELECT id, enviado_em FROM envios WHERE lead_id=? AND tipo='resposta' AND status='ENVIADO' AND enviado_em >= ?").get(lead.id, new Date(Date.now() - 12 * 3600000).toISOString());
-      if (recente) {
-        registrar('aviso', 'monitorar', `@${lead.username}: já recebeu réplica há menos de 12 h (#${recente.id}); nova réplica fica para o Isaac decidir.`);
+      // Trava anti-loop (18/09/2026: o Isaac liberou conversa automática): até 3 réplicas por lead em 24 h e nunca duas em menos de 10 min.
+      // Passou disso, a conversa vai para o Isaac pelo Telegram em vez de ficar muda.
+      const replicas24h = db.prepare("SELECT COUNT(*) n, MAX(enviado_em) ultima FROM envios WHERE lead_id=? AND tipo='resposta' AND status='ENVIADO' AND enviado_em >= ?").get(lead.id, new Date(Date.now() - 24 * 3600000).toISOString());
+      if (replicas24h.n >= 3) {
+        if (acionarIsaac(lead, th.mensagens, { motivo: 'já são 3 réplicas automáticas em 24 h e o lead continua falando', resumo: `@${lead.username} segue na conversa; a próxima resposta é sua.`, urgencia: 'normal' })) registrar('aviso', 'monitorar', `@${lead.username}: 3 réplicas em 24 h; conversa passada para o Isaac no Telegram.`);
         continue;
       }
+      if (replicas24h.ultima && Date.now() - Date.parse(replicas24h.ultima) < 10 * 60000) continue; // respira 10 min entre réplicas
+      // (trava antiga de 12 h, mantida só como referência do motivo: robô respondendo robô)
       const leadCompleto = leads.obterLead(lead.id);
       if (leadCompleto.status === 'DESCARTADO') continue;
+      // O lead quer falar com o Isaac? Avisa no Telegram (uma vez por dia por lead); a réplica automática segura a conversa.
+      try {
+        const esc = await iaMod.detectarEscalada({ lead: leadCompleto, historico: th.mensagens });
+        if (esc && esc.escalar) acionarIsaac(leadCompleto, th.mensagens, esc);
+      } catch (e) { registrar('aviso', 'monitorar', `Não consegui avaliar se @${lead.username} quer falar com o Isaac: ${e.message}`); }
       const resp = await gerarResposta(leadCompleto, th.mensagens);
       const status = cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
       db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')

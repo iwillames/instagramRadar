@@ -50,6 +50,9 @@
           <span class="ico">✉</span> Conversas
           <span class="nav-badge quente" id="badge-conv" hidden>0</span>
         </button>
+        <button class="nav-item" data-tela="funil">
+          <span class="ico">▽</span> Funil
+        </button>
         <button class="nav-item" data-tela="relatorio">
           <span class="ico">≣</span> Relatório
         </button>
@@ -425,6 +428,21 @@
       </section>
 
       <!-- RELATÓRIO -->
+      <section class="tela" id="tela-funil">
+        <header class="tela-header">
+          <div>
+            <h2>Funil de vendas do Direct</h2>
+            <p class="muted">Do primeiro contato ao cliente · e o teste A/B de abertura das mensagens</p>
+          </div>
+          <div class="acoes">
+            <select id="funil-dias"><option value="7">7 dias</option><option value="30" selected>30 dias</option><option value="90">90 dias</option></select>
+          </div>
+        </header>
+        <div class="card"><h3>Etapas</h3><div id="funil-etapas" class="funil-etapas"></div><p class="muted" id="funil-nota"></p></div>
+        <div class="card"><h3>Teste A/B de abertura</h3><div id="funil-ab"></div></div>
+        <div class="card"><h3>Leads em conversa</h3><div id="funil-conversa" class="lista compacta"></div></div>
+      </section>
+
       <section class="tela" id="tela-relatorio">
         <header class="tela-header">
           <div>

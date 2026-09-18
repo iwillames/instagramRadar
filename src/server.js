@@ -23,6 +23,7 @@ const orcamento = require('./orcamento');
 const tiktokNegocio = require('./tiktok_negocio');
 const tiktokMetricas = require('./tiktok_metricas');
 const relatorioSemanal = require('./relatorio_semanal');
+const funilMod = require('./funil');
 const grafoMod = require('./grafo');
 const fabrica = require('./fabrica_reels');
 const telegram = require('./telegram');
@@ -763,6 +764,7 @@ rota('GET', '/api/saude', () => ({ ok: true, pid: process.pid, no_ar_seg: Math.r
 rota('GET', '/api/video-diario', () => videoDiario.estado());
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
+rota('GET', '/api/funil', ({ query }) => ({ funil: funilMod.funil({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }), ab: funilMod.testeAB() }));
 rota('GET', '/api/relatorio-semanal', async () => ({ dados: relatorioSemanal.dados(7), texto: await relatorioSemanal.montar() }));
 rota('POST', '/api/tiktok-metricas/coletar', () => tiktokMetricas.coletar({ origem: 'painel' }));
 rota('POST', '/api/tiktok-negocio/executar', ({ body }) => { tiktokNegocio.executar({ forcar: true, temaChave: body.tema || null, modelo: body.modelo || null }).catch(() => {}); return { ok: true, iniciado: true }; });

@@ -114,12 +114,25 @@ const REGRAS_DM = `Regras da primeira mensagem (abordagem):
 - nenhum link, nenhum preço, nenhuma promessa fora dos fatos do produto; termine com UMA pergunta aberta sobre como a pessoa faz hoje;
 - português do Brasil natural, sem emojis em excesso (no máximo um).`;
 
-async function mensagemAbordagem(lead, contexto = '') {
+// Teste A/B de abertura (aprovado pelo Isaac em 18/09/2026; taxa de resposta estava em 4,4%).
+// A = controle (regras acima: observação → dor → quem somos → pergunta no fim).
+// B = "pergunta primeiro": a pergunta fácil de responder vem logo no começo e a mensagem é mais curta.
+const REGRAS_DM_B = `Regras da primeira mensagem (abordagem, VARIANTE B "pergunta primeiro"):
+- voz da marca, assinada "— Isaac" no fim; 300 a 480 caracteres (mais curta que o normal);
+- 1ª frase: uma observação ESPECÍFICA e verdadeira do post/perfil informado, em poucas palavras (nunca invente detalhes);
+- 2ª frase: UMA pergunta concreta e fácil de responder sobre a operação da pessoa, ligada ao que ela mostrou (quanto tempo levou a peça, quantas saem por semana, como chegou no preço, como controla os pedidos);
+- depois, em uma ou duas frases, por que você pergunta: "somos o WilPrintFlow" e a dor concreta que vemos em quem imprime pra vender (custo real, hora-máquina, refugo, fila de pedidos), sem bajulação e sem discurso de venda;
+- NÃO feche com uma segunda pergunta; a única pergunta é a do começo;
+- se um vídeo for informado no contexto, pode citá-lo pelo tema em meia frase, SEM link;
+- nenhum link, nenhum preço, nenhuma promessa fora dos fatos do produto; português do Brasil natural, no máximo um emoji.`;
+const regrasDm = (variante) => (variante === 'B' ? REGRAS_DM_B : REGRAS_DM);
+
+async function mensagemAbordagem(lead, contexto = '', variante = 'A') {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
-    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${REGRAS_DM}`,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${regrasDm(variante)}`,
     output_config: { effort: config.ia.effort },
     messages: [{
       role: 'user',
@@ -147,11 +160,11 @@ const ESQUEMA_SUPERVISAO = {
   required: ['aprovado', 'lead_e_cliente', 'problemas', 'motivo', 'sugestao'],
   additionalProperties: false,
 };
-async function supervisionar({ tipo, texto, lead, contexto = '', historico = [] }) {
+async function supervisionar({ tipo, texto, lead, contexto = '', historico = [], variante = 'A' }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const criterios = tipo === 'resposta'
     ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa oferecer o teste grátis com o link certo (https://wilprintflow.com.br para quem pergunta como funciona/pede detalhe; https://wilprintflowapp.online/auth para quem diz que quer testar) e citar que são 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
-    : `Critérios para ABORDAGEM (primeira DM): ${REGRAS_DM}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
+    : `Critérios para ABORDAGEM (primeira DM): ${regrasDm(variante)}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
@@ -169,6 +182,27 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [] 
 }
 
 // Sugere a próxima resposta numa conversa do Direct, como vendedor consultivo
+// O lead quer falar com uma pessoa? (ordem do Isaac, 18/09/2026: o agente responde sozinho e só o aciona quando o lead realmente quer falar com ele)
+const ESQUEMA_ESCALADA = {
+  type: 'object',
+  properties: {
+    escalar: { type: 'boolean', description: 'true só quando o lead demonstra que quer falar com uma pessoa/o dono, pede ligação, telefone, WhatsApp ou reunião, quer negociar preço/plano/condição especial, diz que quer contratar/fechar, faz reclamação séria, ou pergunta algo que os fatos do produto não respondem' },
+    motivo: { type: 'string', description: 'Uma frase: por que acionar (ou não) o Isaac' },
+    resumo: { type: 'string', description: 'Duas frases para o Isaac: quem é o lead, o que ele quer e em que pé está a conversa' },
+    urgencia: { type: 'string', enum: ['alta', 'normal'] },
+  },
+  required: ['escalar', 'motivo', 'resumo', 'urgencia'],
+  additionalProperties: false,
+};
+async function detectarEscalada({ lead, historico = [] }) {
+  if (!disponivel()) return { escalar: false, motivo: motivoIndisponivel(), resumo: '', urgencia: 'normal' };
+  return gerarJson({
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\nVocê decide se o dono (Isaac) precisa entrar pessoalmente numa conversa de Direct. Seja criterioso: curiosidade ("como funciona?", "quanto custa?") o agente resolve sozinho e NÃO é motivo para acionar. Acione quando o lead quer gente de verdade ou está perto de fechar.`,
+    prompt: `LEAD: ${JSON.stringify({ username: lead.username, nome: lead.nome, bio: lead.biografia, seguidores: lead.seguidores, status: lead.status })}\n\nCONVERSA:\n${historico.slice(-12).map((m) => `${m.lado === 'nos' ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n')}\n\nResponda no formato pedido.`,
+    schema: ESQUEMA_ESCALADA, maxTokens: 1024,
+  });
+}
+
 async function responderConversa(conversa, mensagens, lead) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const historico = (mensagens || []).slice(-12).map((m) => `${m.minha ? 'EU (WilPrintFlow)' : `LEAD (@${conversa.participante_username || '?'})`}: ${m.texto}`).join('\n');
@@ -184,6 +218,7 @@ async function responderConversa(conversa, mensagens, lead) {
         + 'ORDEM OBRIGATÓRIA: (1) responda PRIMEIRO, de forma concreta, ao que o lead perguntou ou afirmou na última mensagem. Se perguntou "como funciona?", explique em uma ou duas frases o que o sistema faz, só com os fatos do produto. '
         + '(2) Só depois ligue isso à dor dele (custo real, hora-máquina, refugo, fila de pedidos). '
         + '(3) Se ele perguntou como funciona, pediu preço/detalhe ou mostrou interesse, ofereça o teste com o link certo da seção LINKS dos fatos do produto (site para quem quer entender, cadastro direto para quem quer testar), sempre com "14 dias grátis, acesso completo, sem cartão"; se couber, ofereça também uma chamada de 15 minutos. '
+        + '(5) Se o lead pedir para falar com uma pessoa, pedir ligação, telefone, WhatsApp ou reunião, ou disser que quer fechar/negociar: diga que o Isaac, fundador do WilPrintFlow, vai falar com ele pessoalmente aqui no Direct em breve e pergunte o melhor horário. Nunca informe telefone, e-mail ou WhatsApp, e não marque horário por conta própria. '
         + '(4) Termine com UMA pergunta aberta sobre a operação dele. Nunca invente preço, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
         + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`,
     }],
@@ -335,4 +370,5 @@ DOR:\n${JSON.stringify(dor, null, 1)}\n\nREELS ANTERIORES: ${reelsAnteriores.map
   });
 }
 
-module.exports = { disponivel, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };
+module.exports = {
+  detectarEscalada, disponivel, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };
