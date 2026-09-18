@@ -762,6 +762,8 @@ rota('GET', '/api/telegram', () => telegram.estado());
 // Saúde para o vigia do Windows (servico/radar-servico.ps1): leve, sem tocar em API externa
 rota('GET', '/api/saude', () => ({ ok: true, pid: process.pid, no_ar_seg: Math.round(process.uptime()), agente_iniciado: !instanciaDuplicada, ponte: ponte.estado(), agora: agora() }));
 rota('GET', '/api/video-diario', () => videoDiario.estado());
+// Gera já o vídeo diário (mesmo fluxo das 18:30: prévia no Telegram com botão de cancelar, publicação no horário)
+rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
 rota('GET', '/api/funil', ({ query }) => ({ funil: funilMod.funil({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }), ab: funilMod.testeAB() }));

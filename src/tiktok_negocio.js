@@ -90,7 +90,7 @@ async function executar({ forcar = false, temaChave = null, modelo = null } = {}
       roteiro = await d.ia.redigirRoteiro({ dor, reelsAnteriores, correcao, extra, duracaoSeg: duracao });
       if (String(roteiro.titulo_tiktok || '').length > 150) roteiro.titulo_tiktok = String(roteiro.titulo_tiktok).slice(0, 150);
       let v = null;
-      try { v = await d.ia.supervisionarRoteiro({ roteiro, dor, reelsAnteriores }); } catch { v = { aprovado: true }; }
+      try { v = await d.ia.supervisionarRoteiro({ roteiro, dor, reelsAnteriores }); } catch (e) { v = { aprovado: true }; log('aviso', `Supervisor de roteiro FALHOU (roteiro seguiu sem conferência): ${e.message}`); }
       if (v.aprovado) break;
       correcao = [v.sugestao, ...(v.problemas || [])].filter(Boolean).join('; ');
       log('aviso', `Supervisor reprovou o roteiro (rodada ${rodada}): ${correcao.slice(0, 200)}`);

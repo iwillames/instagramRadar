@@ -338,6 +338,7 @@ async function redigirRoteiro({ dor, reelsAnteriores = [], correcao = '', extra 
   return gerarJson({
     system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}\nVocê é o roteirista dos Reels do WilPrintFlow: vídeos de ${duracao}, uma dor por vídeo, cena concreta que quem imprime em 3D reconhece na hora.
 FALA: o áudio destes modelos só sai claro com pouquíssimo texto falado. No máximo UMA fala por vídeo, de até 6 palavras, dita devagar por UM personagem, e a MESMA frase tem de aparecer escrita na tela (legenda curta). Nada de diálogo entre dois personagens, nada de duas falas seguidas. Sem fala é sempre uma opção melhor do que fala corrida: prefira som ambiente (impressora, bancada) e o texto na tela contando a piada.
+EFEITOS CONTIDOS: nada derrete, explode, cai, voa ou é arrastado; a impressora não se deforma. Movimentos pequenos e plausíveis; a graça vem da expressão e do tempo de comédia (em 18/09/2026 o Isaac descartou um vídeo por peça derretendo e placa caindo). IMPORTANTE: no prompt_video NÃO escreva essa lista de proibições nem em forma negativa (modelo de vídeo ignora negação e pode ser induzido pela palavra). Descreva só o que acontece, de forma positiva: "the printer stays perfectly still and intact, the part stays in place on the bed, calm small movements, only eyes and posture change".
 MÚSICA: todo prompt_video pede música de fundo instrumental suave do início ao fim, sem voz, junto do som ambiente — vídeo sem música soa vazio (ordem do Isaac, 18/09/2026).`,
     prompt: `Escreva o roteiro de UM Reel sobre esta dor do público:\n${JSON.stringify(dor, null, 1)}\n\n`
       + (reelsAnteriores.length ? `Reels já publicados (não repita cena nem gancho): ${reelsAnteriores.map((r) => `"${r.frase}"`).join('; ')}\n` : '')
@@ -352,14 +353,15 @@ const ESQUEMA_SUPERVISAO_ROTEIRO = {
   type: 'object',
   properties: {
     aprovado: { type: 'boolean' },
-    nota: { type: 'integer', minimum: 0, maximum: 10 },
+    // sem minimum/maximum: a API de saída estruturada recusa esses campos e o supervisor inteiro falhava em silêncio (descoberto em 18/09/2026)
+    nota: { type: 'integer', description: 'Inteiro de 0 a 10' },
     problemas: { type: 'array', items: { type: 'string' } },
     sugestao: { type: 'string' },
   },
   required: ['aprovado', 'nota', 'problemas', 'sugestao'],
   additionalProperties: false,
 };
-async function supervisionarRoteiro({ roteiro, dor, reelsAnteriores = [] }) {
+async function supervisionarRoteiro({ roteiro, dor, reelsAnteriores = [], excecoes = '' }) {
   return gerarJson({
     system: `Você é o SUPERVISOR de roteiros de Reels do WilPrintFlow. Não escreveu o roteiro; avalie com rigor.\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}`,
     prompt: `Critérios (todos precisam passar):
@@ -370,6 +372,7 @@ async function supervisionarRoteiro({ roteiro, dor, reelsAnteriores = [] }) {
 5. titulo_tiktok ≤ 150 caracteres contando hashtags.
 6. Não repete cena/gancho de Reels anteriores.
 Nota 0–10 pelo potencial de o público se reconhecer na cena (só desempate; reprove apenas por falha objetiva).
+${excecoes ? `\nEXCEÇÕES VÁLIDAS PARA ESTE ROTEIRO (prevalecem sobre os critérios acima): ${excecoes}\n` : ''}
 
 DOR:\n${JSON.stringify(dor, null, 1)}\n\nREELS ANTERIORES: ${reelsAnteriores.map((r) => `"${r.frase}"`).join('; ') || 'nenhum'}\n\nROTEIRO A AVALIAR:\n${JSON.stringify(roteiro, null, 1)}`,
     schema: ESQUEMA_SUPERVISAO_ROTEIRO,

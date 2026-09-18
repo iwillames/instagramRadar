@@ -10,6 +10,7 @@
 // ============================================================
 const { db, agora, obterConfig, definirConfig } = require('./db');
 const orcamento = require('./orcamento');
+const serie = require('./serie_humor');
 
 let d = null; // dependências injetadas pelo servidor
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,9 +79,11 @@ async function executar({ forcar = false } = {}) {
 
     // 1) métricas frescas e tema campeão
     try { await d.coleta.coletarConta(); } catch (e) { log('aviso', `Não consegui atualizar as métricas antes de escolher o tema: ${e.message}`); }
-    const campeao = temaCampeao();
+    const episodio = serie.proximo();
+    const campeao = temaCampeao() || (episodio ? { visualizacoes: 0, permalink: '', tema: episodio.titulo, legenda: '' } : null);
     if (!campeao) throw new Error('nenhum Reel com visualizações nos últimos 30 dias para usar de referência');
-    const dor = dorDoCampeao(campeao);
+    const doEpisodio = episodio ? serie.paraRoteirista(episodio) : null;
+    const dor = doEpisodio ? doEpisodio.dor : dorDoCampeao(campeao);
 
     // 2) créditos
     let saldo = null; let custo = null;
@@ -90,18 +93,22 @@ async function executar({ forcar = false } = {}) {
     const orc = await orcamento.checar(d.hfMcp, custo ?? 0, { ehDiario: true });
     if (!orc.ok) { log('aviso', `Vídeo diário adiado pelo orçamento: ${orc.motivo}`); avisar(`💳 <b>Vídeo diário adiado</b>
 ${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
-    log('info', `Tema campeão: "${campeao.tema || dor.titulo}" com ${campeao.visualizacoes} visualizações (${campeao.permalink}); gerando vídeo de ${duracao} s com ${modelo} (${custo ?? '?'} créditos)`);
-    avisar(`🎬 <b>Vídeo diário</b> começou\nTema campeão: <b>${esc(campeao.tema || dor.titulo)}</b> · ${campeao.visualizacoes} visualizações\nNovo vídeo de ${duracao} s na mesma pegada · ${custo ?? '?'} créditos (saldo ${saldo ?? '?'})`);
+    if (episodio) { log('info', `Série de humor: episódio "${episodio.titulo}" (${custo ?? '?'} créditos)`); avisar(`🎬 <b>Vídeo diário</b> começou\nSérie de humor: <b>${esc(episodio.titulo)}</b>\nFala única: “${esc(episodio.fala)}” · ${custo ?? '?'} créditos (saldo ${saldo ?? '?'})`); }
+    else log('info', `Tema campeão: "${campeao.tema || dor.titulo}" com ${campeao.visualizacoes} visualizações (${campeao.permalink}); gerando vídeo de ${duracao} s com ${modelo} (${custo ?? '?'} créditos)`);
+    if (!episodio) avisar(`🎬 <b>Vídeo diário</b> começou\nTema campeão: <b>${esc(campeao.tema || dor.titulo)}</b> · ${campeao.visualizacoes} visualizações\nNovo vídeo de ${duracao} s na mesma pegada · ${custo ?? '?'} créditos (saldo ${saldo ?? '?'})`);
 
     // 3) roteiro na mesma pegada, com supervisor (até 2 rodadas)
     const reelsAnteriores = d.fabrica.listarReels();
-    const extra = `MESMA PEGADA do Reel que mais deu visualização (${campeao.visualizacoes} views): mantenha a mesma dor, o mesmo tom e o mesmo estilo visual, mas crie uma CENA NOVA e um gancho diferente.\nSe o campeão tinha diálogo, NÃO copie isso: vale a regra de fala (no máximo uma fala curta, ou nenhuma).\nLegenda do campeão: ${String(campeao.legenda || '').slice(0, 700)}\n${campeao.prompt_imagem ? `Prompt de imagem do campeão (referência de estilo): ${String(campeao.prompt_imagem).slice(0, 700)}` : ''}\n${campeao.prompt_video ? `Prompt de vídeo do campeão (referência de ritmo): ${String(campeao.prompt_video).slice(0, 400)}` : ''}`;
+    const ultimosTemas = db.prepare("SELECT tema FROM videos WHERE tema IS NOT NULL ORDER BY id DESC LIMIT 6").all().map((v) => v.tema).join(' | ');
+    const extraCampeao = `MESMA PEGADA do Reel que mais deu visualização (${campeao.visualizacoes} views): mantenha a mesma dor, o mesmo tom e o mesmo estilo visual, mas crie uma CENA NOVA e um gancho diferente.\nSe o campeão tinha diálogo, NÃO copie isso: vale a regra de fala (no máximo uma fala curta, ou nenhuma).\nLegenda do campeão: ${String(campeao.legenda || '').slice(0, 700)}\n${campeao.prompt_imagem ? `Prompt de imagem do campeão (referência de estilo): ${String(campeao.prompt_imagem).slice(0, 700)}` : ''}\n${campeao.prompt_video ? `Prompt de vídeo do campeão (referência de ritmo): ${String(campeao.prompt_video).slice(0, 400)}` : ''}\nNÃO repita tema nem cena dos últimos vídeos (${ultimosTemas}); em especial, chega de "a impressão falhou no final / 99% / espaguete".\n${serie.CONTENCAO}`;
+    const extra = doEpisodio ? doEpisodio.extra : extraCampeao;
     let roteiro = null; let correcao = '';
     for (let rodada = 1; rodada <= 2; rodada++) {
       roteiro = await d.ia.redigirRoteiro({ dor, reelsAnteriores, correcao, extra, duracaoSeg: duracao });
       if (String(roteiro.titulo_tiktok || '').length > 150) roteiro.titulo_tiktok = String(roteiro.titulo_tiktok).slice(0, 150);
       let v = null;
-      try { v = await d.ia.supervisionarRoteiro({ roteiro, dor, reelsAnteriores }); } catch { v = { aprovado: true }; }
+      const excecoes = episodio ? `é um episódio da série de humor em animação 3D estilo filme de família, com os personagens BICO e o maker: o estilo animado é o correto (não exija fotorrealismo) e a "cena física" é a da oficina animada; a piada e a fala única ("${episodio.fala}") são fixas.${episodio.cta ? '' : ' Este episódio é de engajamento puro: a legenda NÃO deve ter chamada para o produto nem "Teste grátis".'} Reprove se houver qualquer coisa derretendo, explodindo, caindo, voando ou sendo arrastada.` : '';
+      try { v = await d.ia.supervisionarRoteiro({ roteiro, dor, reelsAnteriores, excecoes }); } catch (e) { v = { aprovado: true }; log('aviso', `Supervisor de roteiro FALHOU (roteiro seguiu sem conferência): ${e.message}`); }
       if (v.aprovado) break;
       correcao = [v.sugestao, ...(v.problemas || [])].filter(Boolean).join('; ');
       log('aviso', `Supervisor reprovou o roteiro (rodada ${rodada}): ${correcao.slice(0, 200)}`);
@@ -109,6 +116,7 @@ ${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
 
     // 4) vídeo — a partir daqui gasta crédito: marca o dia como feito para nunca gerar dois
     definirConfig('video_diario_ultimo', hoje);
+    if (episodio) serie.marcarUsado(episodio.chave, { dia: hoje });
     const videoId = d.criarVideo({ tema: `Diário · ${roteiro.tema}`, prompt_imagem: `${roteiro.prompt_imagem}${roteiro.versao_clara ? ' LIGHT version: white/light-grey background, orange accents.' : ''}`, prompt_video: roteiro.prompt_video, modelo });
     const inicio = Date.now(); let video = null;
     while (Date.now() - inicio < 35 * 60000) {
@@ -165,6 +173,7 @@ function estado() {
     feito_hoje: obterConfig('video_diario_ultimo') === hoje, em_execucao: emExecucao,
     publicacao_hoje: pubId ? d.obterPublicacao(pubId) : null,
     campeao: temaCampeao(),
+    serie: { proximo: serie.proximo(), fila: serie.fila() },
   };
 }
 
