@@ -97,7 +97,14 @@ const FATOS_PRODUTO = `O WilPrintFlow é um sistema online de gestão e precific
 - cadastro de impressoras com custo por hora (desgaste: valor ÷ vida útil em horas + manutenção) e energia (potência × tarifa × horas);
 - cadastro de filamentos/resinas; cada pedido vira orçamento com custo real por peça e por lote (material, energia, hora-máquina, refugo) e margem;
 - fila de produção por impressora com prazo e status; pedidos organizados (sem WhatsApp/planilha/post-it);
-- teste grátis em wilprintflowapp.online. Ainda NÃO entra automático: tempo de modelagem/preparo do arquivo. Não prometa preço, prazo de suporte nem integrações.`;
+- teste grátis de 14 dias, com acesso completo e SEM cartão (o cartão só é pedido se a pessoa decidir assinar). Ainda NÃO entra automático: tempo de modelagem/preparo do arquivo. Não prometa preço, prazo de suporte nem integrações.
+
+LINKS (regra do Isaac, 18/09/2026) — use exatamente estes, nunca outro:
+- Lead perguntou "como funciona?", pediu detalhe ou preço → https://wilprintflow.com.br (o site explica o produto e tem o botão do teste).
+- Lead disse que QUER TESTAR / pediu o acesso ou o cadastro → https://wilprintflowapp.online/auth (cadastro direto).
+- Um link por mensagem. Sempre junto da frase "14 dias grátis, acesso completo, sem cartão" (pode variar a forma, não o conteúdo).
+- NUNCA envie listawillprintflow.com.br: é a lista de espera de uma segunda fase (agentes que trabalham dentro do sistema), ainda não lançada, e não é o produto que vendemos hoje. Se o lead perguntar por agentes/IA dentro do sistema, diga que está em planejamento, sem prometer data.
+- Primeira DM (abordagem) continua SEM link.`;
 
 const REGRAS_DM = `Regras da primeira mensagem (abordagem):
 - voz da marca ("somos o WilPrintFlow"), assinada "— Isaac" no fim;
@@ -143,7 +150,7 @@ const ESQUEMA_SUPERVISAO = {
 async function supervisionar({ tipo, texto, lead, contexto = '', historico = [] }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const criterios = tipo === 'resposta'
-    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa oferecer o teste grátis em wilprintflowapp.online; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
+    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa oferecer o teste grátis com o link certo (https://wilprintflow.com.br para quem pergunta como funciona/pede detalhe; https://wilprintflowapp.online/auth para quem diz que quer testar) e citar que são 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
     : `Critérios para ABORDAGEM (primeira DM): ${REGRAS_DM}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
@@ -176,7 +183,7 @@ async function responderConversa(conversa, mensagens, lead) {
         // Regra do Isaac (18/09/2026): lead que pergunta quer resposta, não outra pergunta. @solid.vic3d perguntou "como funciona?" e a réplica desviou.
         + 'ORDEM OBRIGATÓRIA: (1) responda PRIMEIRO, de forma concreta, ao que o lead perguntou ou afirmou na última mensagem. Se perguntou "como funciona?", explique em uma ou duas frases o que o sistema faz, só com os fatos do produto. '
         + '(2) Só depois ligue isso à dor dele (custo real, hora-máquina, refugo, fila de pedidos). '
-        + '(3) Se ele perguntou como funciona, pediu preço/detalhe ou mostrou interesse, ofereça o teste grátis em wilprintflowapp.online (e, se couber, uma chamada de 15 minutos). '
+        + '(3) Se ele perguntou como funciona, pediu preço/detalhe ou mostrou interesse, ofereça o teste com o link certo da seção LINKS dos fatos do produto (site para quem quer entender, cadastro direto para quem quer testar), sempre com "14 dias grátis, acesso completo, sem cartão"; se couber, ofereça também uma chamada de 15 minutos. '
         + '(4) Termine com UMA pergunta aberta sobre a operação dele. Nunca invente preço, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
         + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`,
     }],
@@ -187,7 +194,7 @@ async function responderConversa(conversa, mensagens, lead) {
   if (texto.length > 450) {
     const curto = await obterCliente().messages.create({
       model: config.ia.modelo, max_tokens: 1024, system: `${SISTEMA}\n\n${FATOS_PRODUTO}`, output_config: { effort: config.ia.effort },
-      messages: [{ role: 'user', content: `Encurte esta mensagem de Direct para NO MÁXIMO 420 caracteres, sem perder: a resposta ao que o lead perguntou (primeiro), o teste grátis em wilprintflowapp.online se estiver no texto, e a pergunta final. Sem fórmulas nem parênteses técnicos. Responda só com a mensagem.\n\n"""${texto}"""` }],
+      messages: [{ role: 'user', content: `Encurte esta mensagem de Direct para NO MÁXIMO 420 caracteres, sem perder: a resposta ao que o lead perguntou (primeiro), o link que estiver no texto (copie-o exatamente, sem trocar) e a menção aos 14 dias sem cartão, e a pergunta final. Sem fórmulas nem parênteses técnicos. Responda só com a mensagem.\n\n"""${texto}"""` }],
     });
     const t2 = textoResposta(curto).trim();
     if (t2 && t2.length < texto.length) texto = t2;
