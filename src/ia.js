@@ -97,10 +97,16 @@ const FATOS_PRODUTO = `O WilPrintFlow é um sistema online de gestão e precific
 - cadastro de impressoras com custo por hora (desgaste: valor ÷ vida útil em horas + manutenção) e energia (potência × tarifa × horas);
 - cadastro de filamentos/resinas; cada pedido vira orçamento com custo real por peça e por lote (material, energia, hora-máquina, refugo) e margem;
 - fila de produção por impressora com prazo e status; pedidos organizados (sem WhatsApp/planilha/post-it);
-- teste grátis de 14 dias, com acesso completo e SEM cartão (o cartão só é pedido se a pessoa decidir assinar). Ainda NÃO entra automático: tempo de modelagem/preparo do arquivo. Não prometa preço, prazo de suporte nem integrações.
+- teste grátis de 14 dias, com acesso completo e SEM cartão (o cartão só é pedido se a pessoa decidir assinar). Ainda NÃO entra automático: tempo de modelagem/preparo do arquivo. Não prometa prazo de suporte nem integrações.
+
+PREÇO (liberado pelo Isaac em 18/09/2026; é o que está publicado em wilprintflow.com.br):
+- Plano Básico: R$ 45 por mês, sem fidelidade, cancela quando quiser. Frase da casa: "menos que um rolo de filamento". Antes disso, 14 dias grátis com acesso completo e sem cartão.
+- Cite o preço SÓ quando o lead perguntar quanto custa ou já estiver decidindo. Nunca na primeira DM e nunca como abertura de conversa.
+- Este é o ÚNICO preço que existe. Não invente desconto, plano anual, preço por impressora ou por usuário, cupom nem condição especial: pedido de negociação é com o Isaac.
+- O plano com agente de IA está em desenvolvimento e NÃO tem preço nem data; se perguntarem, diga que está em planejamento.
 
 LINKS (regra do Isaac, 18/09/2026) — use exatamente estes, nunca outro:
-- Lead perguntou "como funciona?", pediu detalhe ou preço → https://wilprintflow.com.br (o site explica o produto e tem o botão do teste).
+- Lead perguntou "como funciona?", pediu detalhe ou preço (responda o preço na própria mensagem, conforme a seção PREÇO, e mande o link junto) → https://wilprintflow.com.br (o site explica o produto e tem o botão do teste).
 - Lead disse que QUER TESTAR / pediu o acesso ou o cadastro → https://wilprintflowapp.online/auth (cadastro direto; desde 18/09/2026 a prévia do link mostra a arte do WilPrintFlow, não mais a do Lovable).
 - Um link por mensagem. Sempre junto da frase "14 dias grátis, acesso completo, sem cartão" (pode variar a forma, não o conteúdo).
 - NUNCA envie listawillprintflow.com.br: é a lista de espera de uma segunda fase (agentes que trabalham dentro do sistema), ainda não lançada, e não é o produto que vendemos hoje. Se o lead perguntar por agentes/IA dentro do sistema, diga que está em planejamento, sem prometer data.
@@ -163,7 +169,7 @@ const ESQUEMA_SUPERVISAO = {
 async function supervisionar({ tipo, texto, lead, contexto = '', historico = [], variante = 'A' }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const criterios = tipo === 'resposta'
-    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa oferecer o teste grátis com o link certo (https://wilprintflow.com.br para quem pergunta como funciona/pede detalhe; https://wilprintflowapp.online/auth para quem diz que quer testar) e citar que são 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
+    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa oferecer o teste grátis com o link certo (https://wilprintflow.com.br para quem pergunta como funciona/pede detalhe; https://wilprintflowapp.online/auth para quem diz que quer testar) e citar que são 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br; afirma só o que está nos fatos do produto (R$ 45 por mês e 14 dias grátis sem cartão SÃO fatos permitidos; REPROVE qualquer outro preço, desconto ou condição, e REPROVE preço citado sem o lead ter perguntado ou demonstrado interesse em contratar); sem inventar prazo, integração ou recurso; curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
     : `Critérios para ABORDAGEM (primeira DM): ${regrasDm(variante)}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
@@ -219,7 +225,7 @@ async function responderConversa(conversa, mensagens, lead) {
         + '(2) Só depois ligue isso à dor dele (custo real, hora-máquina, refugo, fila de pedidos). '
         + '(3) Se ele perguntou como funciona, pediu preço/detalhe ou mostrou interesse, ofereça o teste com o link certo da seção LINKS dos fatos do produto (site para quem quer entender, cadastro direto para quem quer testar), sempre com "14 dias grátis, acesso completo, sem cartão"; se couber, ofereça também uma chamada de 15 minutos. '
         + '(5) Se o lead pedir para falar com uma pessoa, pedir ligação, telefone, WhatsApp ou reunião, ou disser que quer fechar/negociar: diga que o Isaac, fundador do WilPrintFlow, vai falar com ele pessoalmente aqui no Direct em breve e pergunte o melhor horário. Nunca informe telefone, e-mail ou WhatsApp, e não marque horário por conta própria. '
-        + '(4) Termine com UMA pergunta aberta sobre a operação dele. Nunca invente preço, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
+        + '(4) Termine com UMA pergunta aberta sobre a operação dele. Se ele perguntar quanto custa, responda direto com o preço da seção PREÇO (R$ 45 por mês, 14 dias grátis sem cartão) antes de qualquer outra coisa. Nunca invente outro preço, desconto, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
         + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`,
     }],
   });
