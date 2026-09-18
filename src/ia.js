@@ -143,7 +143,7 @@ const ESQUEMA_SUPERVISAO = {
 async function supervisionar({ tipo, texto, lead, contexto = '', historico = [] }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const criterios = tipo === 'resposta'
-    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
+    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa oferecer o teste grátis em wilprintflowapp.online; afirma só o que está nos fatos do produto (sem inventar preço, prazo, integração, recurso); curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
     : `Critérios para ABORDAGEM (primeira DM): ${REGRAS_DM}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
@@ -168,18 +168,31 @@ async function responderConversa(conversa, mensagens, lead) {
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
-    system: SISTEMA,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}`,
     output_config: { effort: config.ia.effort },
     messages: [{
       role: 'user',
-      content: 'Você é o vendedor do WilPrintFlow respondendo no Direct do Instagram. Escreva APENAS a próxima mensagem minha, curta (até 400 caracteres), '
-        + 'humana, sem parecer robô, avançando a venda: entenda a operação (quantas impressoras, como controla pedidos), mostre a dor que resolvemos e '
-        + 'conduza para o teste grátis em wilprintflow.com.br ou para uma chamada de 15 minutos. Termine com uma pergunta.\n\n'
+      content: 'Você é o vendedor do WilPrintFlow respondendo no Direct do Instagram. Escreva APENAS a próxima mensagem minha, curta (até 450 caracteres), humana, sem parecer robô.\n'
+        // Regra do Isaac (18/09/2026): lead que pergunta quer resposta, não outra pergunta. @solid.vic3d perguntou "como funciona?" e a réplica desviou.
+        + 'ORDEM OBRIGATÓRIA: (1) responda PRIMEIRO, de forma concreta, ao que o lead perguntou ou afirmou na última mensagem. Se perguntou "como funciona?", explique em uma ou duas frases o que o sistema faz, só com os fatos do produto. '
+        + '(2) Só depois ligue isso à dor dele (custo real, hora-máquina, refugo, fila de pedidos). '
+        + '(3) Se ele perguntou como funciona, pediu preço/detalhe ou mostrou interesse, ofereça o teste grátis em wilprintflowapp.online (e, se couber, uma chamada de 15 minutos). '
+        + '(4) Termine com UMA pergunta aberta sobre a operação dele. Nunca invente preço, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
         + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`,
     }],
   });
   if (resp.stop_reason === 'refusal') throw new Error('A IA recusou responder esta conversa.');
-  return textoResposta(resp).trim();
+  let texto = textoResposta(resp).trim();
+  // DM longa não é lida: passou de 450, uma única passada para encurtar mantendo a ordem (resposta → dor → teste → pergunta)
+  if (texto.length > 450) {
+    const curto = await obterCliente().messages.create({
+      model: config.ia.modelo, max_tokens: 1024, system: `${SISTEMA}\n\n${FATOS_PRODUTO}`, output_config: { effort: config.ia.effort },
+      messages: [{ role: 'user', content: `Encurte esta mensagem de Direct para NO MÁXIMO 420 caracteres, sem perder: a resposta ao que o lead perguntou (primeiro), o teste grátis em wilprintflowapp.online se estiver no texto, e a pergunta final. Sem fórmulas nem parênteses técnicos. Responda só com a mensagem.\n\n"""${texto}"""` }],
+    });
+    const t2 = textoResposta(curto).trim();
+    if (t2 && t2.length < texto.length) texto = t2;
+  }
+  return texto;
 }
 
 async function resumoExecutivo(relatorio) {
