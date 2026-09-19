@@ -69,6 +69,7 @@ async function montar() {
     `<b>Conteúdo</b> · ${x.pubs.length} publicação(ões) na semana`,
     ...(top.length ? top : ['nenhuma publicação nos últimos 7 dias']),
     semRender ? `⚠️ ${semRender} publicação(ões) com menos de 30 visualizações somadas` : '',
+    (() => { try { const p = require('./serie_humor').placar({ dias: 7 }); return p.episodios.length ? `🎭 Série de humor: ${p.episodios.length} episódio(s), alcance médio <b>${p.media_serie.alcance}</b> contra ${p.media_outros.alcance} dos outros Reels · fila com ${p.fila_restante}` : ''; } catch { return ''; } })(),
     '',
     '<b>Créditos</b>',
     `💳 gastos na semana: <b>${x.gastos}</b> · saldo ${orc.saldo ?? '?'} · renova dia ${orc.dia_renovacao} (faltam ${orc.dias_ate_renovacao} dias, média ${orc.media_por_dia ?? '?'}/dia)`,

@@ -17,20 +17,25 @@ async function custoVideo(modelo) {
   catch { return null; }
 }
 async function saldo() { try { return (await s.hfMcp.saldo()).creditos; } catch { return null; } }
-function botoesPublicacao(pubId, { temVideo = true } = {}) {
+function botoesPublicacao(pubId, { temVideo = true, soTikTok = false } = {}) {
+  // Linha TikTok Negócio: o padrão é SÓ TikTok (vídeo de bancada rende pouco no Instagram e dois Reels no mesmo dia se matam — análise de 19/09/2026)
+  if (soTikTok && temVideo) return [
+    [{ text: '🎵 Publicar só no TikTok', callback_data: `pubtt:${pubId}` }],
+    [{ text: '🚀 Nos dois', callback_data: `pubdois:${pubId}` }, { text: '🗑 Descartar', callback_data: `descartar:${pubId}` }],
+  ];
   return [
-    temVideo ? [{ text: '🚀 Publicar nos dois', callback_data: `pubdois:${pubId}` }, { text: '📸 Só Instagram', callback_data: `pubig:${pubId}` }] : [{ text: '🚀 Publicar no Instagram', callback_data: `pubig:${pubId}` }],
+    temVideo ? [{ text: '🚀 Publicar nos dois', callback_data: `pubdois:${pubId}` }, { text: '📸 Só Instagram', callback_data: `pubig:${pubId}` }, { text: '🎵 Só TikTok', callback_data: `pubtt:${pubId}` }] : [{ text: '🚀 Publicar no Instagram', callback_data: `pubig:${pubId}` }],
     [{ text: '🕢 Agendar hoje 19:30', callback_data: `agendar:${pubId}` }, { text: '🗑 Descartar', callback_data: `descartar:${pubId}` }],
   ];
 }
 function legendaCurta(t, n = 700) { const x = String(t || ''); return x.length > n ? `${x.slice(0, n)}…` : x; }
 
 // Mostra um vídeo pronto (quadro + vídeo + legenda) com os botões de publicar
-async function mostrarPrevia({ chatId, video, publicacao, titulo }) {
+async function mostrarPrevia({ chatId, video, publicacao, titulo, soTikTok = false }) {
   const leg = `🎬 <b>${esc(titulo || video.tema || 'Vídeo')}</b> · vídeo #${video.id}${publicacao ? ` · rascunho #${publicacao.id}` : ''}\n\n${esc(legendaCurta(publicacao ? publicacao.legenda : ''))}`;
   if (video.video_url) await tg.enviarMidia('video', video.video_url, leg.slice(0, 1000), { chatId });
   else if (video.imagem_url) await tg.enviarMidia('foto', video.imagem_url, leg.slice(0, 1000), { chatId });
-  if (publicacao) return tg.enviar(`O que faço com o rascunho #${publicacao.id}?\n<i>Editar legenda: /legenda ${publicacao.id} novo texto</i>`, { chatId, botoes: botoesPublicacao(publicacao.id) });
+  if (publicacao) return tg.enviar(`O que faço com o rascunho #${publicacao.id}?${soTikTok ? '\nEsta linha é pensada para o TikTok: o padrão é publicar só lá.' : ''}\n<i>Editar legenda: /legenda ${publicacao.id} novo texto</i>`, { chatId, botoes: botoesPublicacao(publicacao.id, { soTikTok }) });
   return tg.enviar(`Vídeo #${video.id} pronto, sem rascunho. Use /videos para preparar a publicação.`, { chatId });
 }
 
@@ -363,6 +368,7 @@ async function cmdCampanha({ chatId }) {
 function registrarBotoes() {
   tg.registrarCallback('reel', ({ chatId, valor }) => { const d = s.fabrica.listarDores().find((x) => x.chave.startsWith(valor)); return d ? confirmarReel({ chatId, dorChave: d.chave, publicar: false, titulo: d.titulo }) : tg.enviar('Dor não encontrada.', { chatId }); });
   tg.registrarCallback('pubdois', ({ chatId, valor }) => tg.pedirConfirmacao(`Publicar o #${valor} no Instagram e no TikTok agora?`, () => publicarPub(Number(valor), { tiktok: true }, chatId), { chatId, rotulo: 'Publicar nos dois' }));
+  tg.registrarCallback('pubtt', ({ chatId, valor }) => tg.pedirConfirmacao(`Publicar o #${valor} só no TikTok agora? (não vai para o Instagram)`, async () => { await publicarTikTok(Number(valor), chatId); db.prepare("UPDATE publicacoes SET status='SO_TIKTOK', atualizado_em=? WHERE id=? AND status IN ('RASCUNHO','AGENDADO')").run(agora(), Number(valor)); return true; }, { chatId, rotulo: 'Só TikTok' }));
   tg.registrarCallback('pubig', ({ chatId, valor }) => tg.pedirConfirmacao(`Publicar o #${valor} só no Instagram agora?`, () => publicarPub(Number(valor), { tiktok: false }, chatId), { chatId, rotulo: 'Publicar' }));
   tg.registrarCallback('agendar', ({ chatId, valor }) => cmdAgendar({ chatId, args: `${valor} 19:30` }));
   tg.registrarCallback('descartar', ({ chatId, valor }) => {
@@ -437,7 +443,7 @@ async function aoVideoPronto(videoId) {
   if (!v || v.status !== 'PRONTO' || !tg.chatPareado()) return;
   let pub = v.publicacao_id ? s.obterPublicacao(v.publicacao_id) : null;
   if (!pub) pub = await s.publicarReelNosDois(v.id, { legenda: v.legenda || '', titulo_tiktok: v.titulo_tiktok || undefined, publicar_agora: false });
-  await mostrarPrevia({ video: v, publicacao: pub, titulo: `${v.tema || 'Vídeo'} — pronto para aprovar` });
+  await mostrarPrevia({ video: v, publicacao: pub, titulo: `${v.tema || 'Vídeo'} — pronto para aprovar`, soTikTok: /^TikTok Negócio/.test(v.tema || '') });
   if (!v.legenda) await tg.enviar(`⚠️ Sem legenda: defina com /legenda ${pub.id} texto antes de publicar.`);
 }
 

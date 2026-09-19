@@ -132,6 +132,7 @@ ${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
     const pub = await d.publicarReelNosDois(videoId, { legenda: roteiro.legenda_instagram, titulo_tiktok: roteiro.titulo_tiktok, agendar_para: quando.toISOString(), publicar_agora: false });
     db.prepare('UPDATE publicacoes SET tiktok_titulo=? WHERE id=?').run(roteiro.titulo_tiktok, pub.id);
     definirConfig(`video_diario_pub_${hoje}`, String(pub.id));
+    if (episodio) serie.marcarUsado(episodio.chave, { dia: hoje, video_id: videoId, pub_id: pub.id });
     db.prepare('INSERT OR REPLACE INTO reels_catalogo(chave, dor_chave, permalink, tiktok_publish_id, dor, frase, segmentos, video_id, publicacao_id, criado_em) VALUES(?,?,?,?,?,?,?,?,?,?)')
       .run(`diario-${videoId}`, dor.chave, null, null, dor.titulo, String(roteiro.gancho || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\.$/, ''), JSON.stringify(dor.segmentos || ['geral']), videoId, pub.id, agora());
     log('info', `Vídeo diário #${videoId} pronto e agendado (publicação #${pub.id}) para ${quando.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} no Instagram; TikTok em seguida`);
@@ -192,6 +193,13 @@ function registrarTelegram() {
     ];
     return d.telegram.enviar(linhas.join('\n'), { chatId });
   }, { ajuda: 'saldo, teto do dia e quanto falta para a renovação', secao: 'Criar conteúdo' });
+
+  tg.registrarComando('serie', async ({ chatId }) => {
+    const p = serie.placar({ dias: 30 });
+    const eps = p.episodios.slice(0, 8).map((e) => `• ${esc(String(e.tema || '').replace(/^Diário · /, '').slice(0, 38))}: alcance <b>${e.alcance ?? '?'}</b> · ${e.visualizacoes ?? '?'} views (${e.reassistidas ?? '?'}×) · ♥${e.curtidas || 0} 💬${e.comentarios || 0}${e.tiktok_views != null ? ` · TikTok ${e.tiktok_views}` : ''}`);
+    const linhas = ['🎭 <b>Placar da série de humor</b> (30 dias)', ...eps, '', `Média da série: alcance <b>${p.media_serie.alcance}</b> · ${p.media_serie.visualizacoes} views · ${p.media_serie.interacoes} interações`, `Média dos outros ${p.outros_reels} Reels: alcance ${p.media_outros.alcance} · ${p.media_outros.visualizacoes} views`, `Seguidores no período: ${p.seguidores.ganho_no_periodo == null ? '?' : (p.seguidores.ganho_no_periodo >= 0 ? '+' : '') + p.seguidores.ganho_no_periodo}`, `Fila: ${p.fila_restante} episódio(s) · próximo: ${esc(p.proximo || 'acabou')}`];
+    return d.telegram.enviar(linhas.join('\n'), { chatId });
+  }, { ajuda: 'placar da série de humor: alcance, views e seguidores por episódio', secao: 'Relatórios' });
 
   tg.registrarComando('video_diario', async ({ chatId }) => {
     const e = estado();
