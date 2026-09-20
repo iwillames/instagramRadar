@@ -827,9 +827,12 @@ async function monitorar() {
       if (novasDoLead) {
         resumo.respostas_novas += novasDoLead;
         const textoLead = th.mensagens.filter((m) => m.lado === 'lead').slice(-novasDoLead).map((m) => m.texto).join(' / ');
-        const campos = { nota: `Respondeu no Direct: "${textoLead.slice(0, 400)}"` };
-        if (['NOVO', 'CONTATADO'].includes(lead.status)) campos.status = 'RESPONDEU';
-        leads.atualizarLead(lead.id, campos);
+        // 20/09/2026: o funil mostrava 3 respostas quando havia 6 — o agente gravava a resposta como 'nota' e tudo o mais lê o tipo 'resposta'
+        const automatica = pareceAutomatica(textoLead);
+        const campos = automatica ? { nota: `Mensagem automática no Direct (não conta como resposta): "${textoLead.slice(0, 400)}"` } : {};
+        if (!automatica && ['NOVO', 'CONTATADO'].includes(lead.status)) campos.status = 'RESPONDEU';
+        if (Object.keys(campos).length) leads.atualizarLead(lead.id, campos);
+        if (!automatica) db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(lead.id, 'resposta', `Respondeu no Direct: "${textoLead.slice(0, 600)}"`, agora());
         registrar('info', 'monitorar', `@${lead.username} respondeu: "${textoLead.slice(0, 120)}"`);
       }
       if (ultima.lado !== 'lead') continue; // a última é nossa: nada a responder
