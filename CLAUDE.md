@@ -39,11 +39,12 @@ node --check src/X.js  # validação de sintaxe (não há lint nem testes automa
 
 ## DUPLICIDADE DE MENSAGENS — TOLERÂNCIA ZERO (ordem do Isaac, 15/09/2026)
 
-Aconteceu uma vez (duas instâncias do servidor + reenvio após erro sem confirmação). Nunca mais. As quatro garantias em `agente.enviarUm` são invioláveis:
+Aconteceu uma vez (duas instâncias do servidor + reenvio após erro sem confirmação). Nunca mais. As cinco garantias em `agente.enviarUm` são invioláveis:
 1. **Reivindicação atômica** `APROVADO → ENVIANDO` antes de tocar no navegador; quem não muda a linha não envia.
 2. **Uma abordagem por lead, para sempre**: existe `ENVIADO/ENVIANDO` de abordagem para o username ou "DM enviada" no histórico → CANCELADO. O banco reforça com o índice único parcial `ux_envios_abordagem_enviada`.
 3. **Idempotência**: ler a conversa antes de digitar; texto já lá → marcar ENVIADO sem enviar.
 4. **Erro depois do clique nunca reenvia**: reconferir a conversa; achou → ENVIADO; não achou → ERRO para revisão humana. Só erros "seguros" (deslogado, campo não apareceu, conversa errada, texto divergente, botão não encontrado — nada saiu) voltam para a fila, até 3 vezes.
+5. **Primeiro contato só em conversa virgem** (20/09/2026): antes de qualquer abordagem o agente LÊ a conversa. Não conseguiu ler → não envia (3 tentativas, depois ERRO). Já existe qualquer mensagem nossa ou do lead → abordagem CANCELADA para sempre e o lead vira CONTATADO/RESPONDEU. O banco pode não saber de um contato anterior (DM à mão, reconstrução de 15/09); a conversa sabe.
 Além disso: **uma instância só** (`dados/servidor.lock` com PID e batimento; segunda instância sobe sem agente), **uma máquina só**, **uma sessão do Claude Code só** por vez neste projeto. Ao subir, envios presos em `ENVIANDO` viram ERRO (nunca reenvio automático). Qualquer mudança nesta área exige teste com `lerThread` mostrando exatamente uma ocorrência do texto na conversa.
 
 ## Regras do agente de prospecção (segurança da conta)

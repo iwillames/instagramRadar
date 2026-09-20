@@ -578,7 +578,7 @@ async function enviarUm(envio, { forcar = false } = {}) {
   const voltar = (status, erro) => db.prepare('UPDATE envios SET status=?, erro=? WHERE id=?').run(status, erro ? String(erro).slice(0, 300) : null, envio.id);
   // (2) uma abordagem por lead, para sempre — checado ANTES de reivindicar
   if (envio.tipo === 'abordagem') {
-    const dup = db.prepare("SELECT id, enviado_em FROM envios WHERE username=? AND tipo='abordagem' AND status IN ('ENVIADO','ENVIANDO') AND id<>?").get(envio.username, envio.id);
+    const dup = db.prepare("SELECT id, enviado_em FROM envios WHERE lower(username)=lower(?) AND tipo='abordagem' AND status IN ('ENVIADO','ENVIANDO') AND id<>?").get(envio.username, envio.id);
     const hist = envio.lead_id ? db.prepare("SELECT 1 FROM lead_historico WHERE lead_id=? AND tipo='contato' AND texto LIKE 'DM enviada%' LIMIT 1").get(envio.lead_id) : null;
     if (dup || hist) {
       voltar('CANCELADO', `duplicado: @${envio.username} já recebeu abordagem${dup ? ` (#${dup.id} em ${dup.enviado_em})` : ' (histórico do lead)'}`);
@@ -601,11 +601,37 @@ async function enviarUm(envio, { forcar = false } = {}) {
   try {
     // (3) idempotência: a mensagem já está na conversa?
     let jaEstava = false;
+    let conversaLida = null; // mensagens já existentes na conversa (null = não consegui ler)
     try {
       const th = await navegador.lerThread(envio.username);
+      conversaLida = (th && th.mensagens) || [];
       if (th && textoJaNaConversa(th.mensagens, textoEnvio)) { jaEstava = true; registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: texto JÁ estava na conversa — marcado como enviado sem reenviar (${th.thread}).`); envio.__thread = th.thread; }
     } catch (e) { registrar('aviso', 'enviar', `#${envio.id}: não consegui pré-conferir a conversa (${e.message}); sigo com cautela.`); }
     if (!jaEstava && await textoNaCaixaDeEntrada(textoEnvio)) { jaEstava = true; registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: texto JÁ aparece como nossa última mensagem na caixa de entrada — marcado como enviado sem reenviar.`); }
+    // (3b) PRIMEIRO CONTATO SÓ EM CONVERSA VIRGEM (ordem do Isaac, 20/09/2026: nunca repetir primeiro contato).
+    // O banco pode não saber de um contato anterior (DM feita à mão, banco reconstruído em 15/09, texto diferente): quem manda é a conversa.
+    // Abordagem só sai se eu LI a conversa e ela está vazia. Não li → não envio. Já tem mensagem nossa ou do lead → cancelo para sempre.
+    if (envio.tipo === 'abordagem' && !jaEstava) {
+      if (conversaLida === null) {
+        const tent = (envio.tentativas || 0) + 1;
+        db.prepare('UPDATE envios SET status=?, erro=?, tentativas=? WHERE id=?').run(tent >= 3 ? 'ERRO' : 'APROVADO', 'não consegui ler a conversa antes do primeiro contato; nada foi enviado', tent, envio.id);
+        registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: não consegui ler a conversa antes do primeiro contato — NÃO enviei (tentativa ${tent}/3).`);
+        return { ok: false, motivo: 'pré-conferência indisponível' };
+      }
+      const nossas = conversaLida.filter((m) => m.lado === 'nos').length;
+      const doLead = conversaLida.filter((m) => m.lado === 'lead').length;
+      if (nossas || doLead) {
+        voltar('CANCELADO', `conversa não estava vazia (${nossas} mensagem(ns) nossa(s), ${doLead} do lead): primeiro contato já tinha acontecido`);
+        registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: a conversa JÁ tinha ${nossas} mensagem(ns) nossa(s) e ${doLead} do lead — abordagem CANCELADA, nada enviado.`);
+        if (envio.lead_id) {
+          const l = leads.obterLead(envio.lead_id);
+          const campos = { nota: `Abordagem #${envio.id} cancelada: a conversa no Direct já tinha mensagens (${nossas} nossas, ${doLead} do lead). Primeiro contato não se repete.` };
+          if (l && l.status === 'NOVO') campos.status = doLead ? 'RESPONDEU' : 'CONTATADO';
+          leads.atualizarLead(envio.lead_id, campos);
+        }
+        return { ok: false, motivo: 'conversa não estava vazia' };
+      }
+    }
     let r;
     if (jaEstava) r = { ok: true, thread: envio.__thread };
     else {
