@@ -694,8 +694,12 @@ async function publicarReelNosDois(videoId, body = {}) {
       db.prepare('UPDATE publicacoes SET tiktok_publish_id=?, tiktok_status=?, tiktok_titulo=?, tiktok_musica=?, tiktok_em=?, atualizado_em=? WHERE id=?').run(t.publish_id, t.status, titulo, t.musica, agora(), agora(), pubId);
       resultado.tiktok = { ok: true, ...t };
     } catch (e) {
+      // TikTok via Higgsfield exige revisão humana desde 19/09/2026: entrega o vídeo e a legenda no Telegram em vez de marcar erro
+      if (e && e.precisaHumano) { await telegramAcoes.tiktokManual(pubId).catch(() => {}); resultado.tiktok = { ok: false, manual: true, aviso: 'Vídeo e legenda enviados ao Telegram para publicar no app do TikTok.' }; }
+      else {
       db.prepare("UPDATE publicacoes SET tiktok_status='ERRO', tiktok_erro=?, atualizado_em=? WHERE id=?").run(String(e.message).slice(0, 300), agora(), pubId);
       resultado.tiktok = { ok: false, erro: e.message };
+      }
     }
   } else resultado.tiktok = { ok: false, erro: 'Conta Higgsfield (MCP) não conectada' };
   resultado.publicacao = obterPublicacao(pubId);
@@ -842,6 +846,7 @@ rota('POST', '/api/publicacoes/:id/tiktok', async ({ params, body }) => {
       .run(r.publish_id, r.status, titulo, r.musica, agora(), agora(), p.id);
     return { ok: true, ...r, publicacao: obterPublicacao(p.id) };
   } catch (e) {
+    if (e && e.precisaHumano) { await telegramAcoes.tiktokManual(p.id).catch(() => {}); return { ok: false, manual: true, aviso: 'O TikTok agora exige publicação manual: vídeo e legenda enviados ao Telegram.', publicacao: obterPublicacao(p.id) }; }
     db.prepare("UPDATE publicacoes SET tiktok_status='ERRO', tiktok_erro=?, atualizado_em=? WHERE id=?").run(String(e.message).slice(0, 300), agora(), p.id);
     throw new ErroHttp(400, e.message);
   }
@@ -1243,7 +1248,7 @@ servidor.listen(config.porta, () => {
       criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarAgora, publicarReelNosDois,
     });
     telegram.iniciar({ agente, coleta, relatorio, ia: iaMod });
-    videoDiario.iniciar({ agente, coleta, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarReelNosDois });
+    videoDiario.iniciar({ agente, coleta, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarReelNosDois, tiktokManual: telegramAcoes.tiktokManual });
     tiktokNegocio.iniciar({ agente, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, aoVideoPronto: telegramAcoes.aoVideoPronto });
     tiktokMetricas.iniciar({ agente, telegram });
     relatorioSemanal.iniciar({ agente, telegram, hfMcp });

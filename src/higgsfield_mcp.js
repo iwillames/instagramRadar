@@ -336,7 +336,15 @@ async function tiktokPublicarVideo({ videoUrl, titulo, privacidade = 'PUBLIC_TO_
     privacy_level_selected_by_user: true, interaction_settings_selected_by_user: true, commercial_content_disclosure_selected_by_user: true,
   };
   if (faixa) { corpo.music_sound_id = faixa.id; corpo.music_sound_volume = Number(volumeMusica) || 45; corpo.video_original_sound_volume = 0; }
-  const pub = await executar('tiktok_publish', corpo);
+  // Desde 19/09/2026 a Higgsfield exige que uma PESSOA revise e envie o formulário de publicação: tiktok_publish pede um
+  // publish_token entregue só ao formulário ("Chat confirmations do not authorize publication"). É uma trava de consentimento
+  // deliberada: o Radar NÃO a contorna. Quem chama trata `precisaHumano` e entrega o vídeo ao Isaac para publicar à mão.
+  let pub;
+  try { pub = await executar('tiktok_publish', corpo); }
+  catch (e) {
+    if (/publish_token|MCP Apps|publish-form widget/i.test(String(e.message))) { const err = new ErroHiggsfieldMcp('O TikTok (via Higgsfield) agora exige que uma pessoa revise e publique: publicação automática indisponível.'); err.precisaHumano = true; throw err; }
+    throw e;
+  }
   const publishId = pub.dados && pub.dados.publish_id;
   if (!publishId) throw new ErroHiggsfieldMcp(`Publicação não confirmada: ${String(pub.texto).slice(0, 300)}`);
   let status = 'SUBMETIDO';

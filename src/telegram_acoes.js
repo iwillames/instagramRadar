@@ -220,10 +220,23 @@ async function publicarTikTok(pubId, chatId) {
   if (!p || !p.video_url) return tg.enviar('Só Reels com vídeo vão para o TikTok.', { chatId });
   const titulo = String(p.tiktok_titulo || String(p.legenda || '').split('\n').filter(Boolean)[0] || '').slice(0, s.hfMcp.TIKTOK_TITULO_MAX);
   const musica = obterConfig(`telegram_musica_pub_${p.id}`) || 'auto';
-  const t = await s.hfMcp.tiktokPublicarVideo({ videoUrl: p.video_url, titulo, musica, clima: 'calmo' });
+  let t;
+  try { t = await s.hfMcp.tiktokPublicarVideo({ videoUrl: p.video_url, titulo, musica, clima: 'calmo' }); }
+  catch (e) { if (e && e.precisaHumano) return tiktokManual(pubId, chatId); throw e; }
   db.prepare('UPDATE publicacoes SET tiktok_publish_id=?, tiktok_status=?, tiktok_titulo=?, tiktok_musica=?, tiktok_em=?, tiktok_erro=NULL, atualizado_em=? WHERE id=?').run(t.publish_id, t.status, titulo, t.musica, agora(), agora(), p.id);
   return tg.enviar(`🎵 TikTok do #${p.id}: ${esc(t.status)}${t.musica ? ` · ♪ ${esc(t.musica)}` : ' · som original'}`, { chatId });
 }
+// TikTok manual (19/09/2026): a Higgsfield passou a exigir revisão humana na publicação. O Radar manda o vídeo e a legenda prontos.
+async function tiktokManual(pubId, chatId = null) {
+  const p = s.obterPublicacao(pubId);
+  if (!p || !p.video_url) return false;
+  const titulo = String(p.tiktok_titulo || String(p.legenda || '').split('\n').filter(Boolean)[0] || '').slice(0, s.hfMcp.TIKTOK_TITULO_MAX);
+  db.prepare("UPDATE publicacoes SET tiktok_status='MANUAL', tiktok_titulo=?, tiktok_erro=NULL, atualizado_em=? WHERE id=?").run(titulo, agora(), p.id);
+  await tg.enviarMidia('video', p.video_url, `🎵 <b>Para o TikTok</b> · publicação #${p.id}\nSalve este vídeo e publique no app do TikTok com a legenda da próxima mensagem.`, { chatId });
+  await tg.enviar(`<code>${esc(titulo)}</code>`, { chatId });
+  return tg.enviar('Toque na legenda acima para copiar. No TikTok, vale escolher um som em alta na hora de postar. Quando publicar, me avise:', { chatId, botoes: [[{ text: '✅ Já publiquei no TikTok', callback_data: `ttok:${p.id}` }, { text: '⏭ Não vou publicar', callback_data: `ttno:${p.id}` }]] });
+}
+
 async function cmdTiktok({ chatId, args }) {
   const id = Number(String(args).replace('#', ''));
   if (!id) return tg.enviar('Use: /tiktok ID da publicação', { chatId });
@@ -369,6 +382,8 @@ function registrarBotoes() {
   tg.registrarCallback('reel', ({ chatId, valor }) => { const d = s.fabrica.listarDores().find((x) => x.chave.startsWith(valor)); return d ? confirmarReel({ chatId, dorChave: d.chave, publicar: false, titulo: d.titulo }) : tg.enviar('Dor não encontrada.', { chatId }); });
   tg.registrarCallback('pubdois', ({ chatId, valor }) => tg.pedirConfirmacao(`Publicar o #${valor} no Instagram e no TikTok agora?`, () => publicarPub(Number(valor), { tiktok: true }, chatId), { chatId, rotulo: 'Publicar nos dois' }));
   tg.registrarCallback('pubtt', ({ chatId, valor }) => tg.pedirConfirmacao(`Publicar o #${valor} só no TikTok agora? (não vai para o Instagram)`, async () => { await publicarTikTok(Number(valor), chatId); db.prepare("UPDATE publicacoes SET status='SO_TIKTOK', atualizado_em=? WHERE id=? AND status IN ('RASCUNHO','AGENDADO')").run(agora(), Number(valor)); return true; }, { chatId, rotulo: 'Só TikTok' }));
+  tg.registrarCallback('ttok', ({ chatId, valor }) => { db.prepare("UPDATE publicacoes SET tiktok_status='PUBLICADO_MANUAL', tiktok_em=?, atualizado_em=? WHERE id=?").run(agora(), agora(), Number(valor)); return tg.enviar(`✅ Anotado: #${valor} publicado no TikTok por você. A leitura das 18:05 vai casar as visualizações.`, { chatId }); });
+  tg.registrarCallback('ttno', ({ chatId, valor }) => { db.prepare("UPDATE publicacoes SET tiktok_status='NAO_PUBLICADO', atualizado_em=? WHERE id=?").run(agora(), Number(valor)); return tg.enviar(`Ok, #${valor} fica só no Instagram.`, { chatId }); });
   tg.registrarCallback('pubig', ({ chatId, valor }) => tg.pedirConfirmacao(`Publicar o #${valor} só no Instagram agora?`, () => publicarPub(Number(valor), { tiktok: false }, chatId), { chatId, rotulo: 'Publicar' }));
   tg.registrarCallback('agendar', ({ chatId, valor }) => cmdAgendar({ chatId, args: `${valor} 19:30` }));
   tg.registrarCallback('descartar', ({ chatId, valor }) => {
@@ -447,4 +462,4 @@ async function aoVideoPronto(videoId) {
   if (!v.legenda) await tg.enviar(`⚠️ Sem legenda: defina com /legenda ${pub.id} texto antes de publicar.`);
 }
 
-module.exports = { iniciar, aoVideoPronto };
+module.exports = { iniciar, aoVideoPronto, tiktokManual };

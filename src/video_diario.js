@@ -158,6 +158,7 @@ async function levarAoTikTok() {
       log('info', `Vídeo diário (publicação #${p.id}) publicado nos dois: Instagram ${p.permalink} · TikTok ${t.status}`);
       avisar(`✅ <b>Vídeo diário publicado nas duas redes</b>\n📸 Instagram: ${esc(p.permalink || 'publicado')}\n🎵 TikTok: ${esc(t.status)}${t.musica ? ` · ♪ ${esc(t.musica)}` : ''}`);
     } catch (e) {
+      if (e && e.precisaHumano && d.tiktokManual) { await d.tiktokManual(p.id); log('info', `Vídeo diário (publicação #${p.id}) no ar no Instagram ${p.permalink}; o TikTok agora exige publicação manual: vídeo e legenda enviados ao Telegram`); continue; }
       db.prepare("UPDATE publicacoes SET tiktok_status='ERRO', tiktok_erro=?, atualizado_em=? WHERE id=?").run(String(e.message).slice(0, 300), agora(), p.id);
       log('erro', `Vídeo diário (publicação #${p.id}) saiu no Instagram mas falhou no TikTok: ${e.message}`);
     }
