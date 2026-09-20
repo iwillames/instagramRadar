@@ -557,6 +557,18 @@ function textoJaNaConversa(mensagens, texto) {
   return (mensagens || []).some((m) => m.lado === 'nos' && normTexto(m.texto).includes(alvo));
 }
 
+// Terceira conferência (20/09/2026): mensagem com link de Reel vira CARTÃO de vídeo na conversa, sem balão de texto,
+// e a leitura da conversa não acha o texto (19 follow-ups entregues foram marcados como ERRO). Na caixa de entrada,
+// porém, ela aparece inteira como "Você: <texto>". Só vale como confirmação se a prévia for NOSSA e bater com o início do texto.
+async function textoNaCaixaDeEntrada(texto) {
+  const alvo = normTexto(texto).slice(0, 60);
+  if (alvo.length < 20) return null;
+  try {
+    const itens = await navegador.lerInbox();
+    return (itens || []).find((i) => i.nossa && normTexto(i.previa).includes(alvo)) || null;
+  } catch { return null; }
+}
+
 async function enviarUm(envio, { forcar = false } = {}) {
   const cfg = obterCfg();
   const voltar = (status, erro) => db.prepare('UPDATE envios SET status=?, erro=? WHERE id=?').run(status, erro ? String(erro).slice(0, 300) : null, envio.id);
@@ -589,6 +601,7 @@ async function enviarUm(envio, { forcar = false } = {}) {
       const th = await navegador.lerThread(envio.username);
       if (th && textoJaNaConversa(th.mensagens, textoEnvio)) { jaEstava = true; registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: texto JÁ estava na conversa — marcado como enviado sem reenviar (${th.thread}).`); envio.__thread = th.thread; }
     } catch (e) { registrar('aviso', 'enviar', `#${envio.id}: não consegui pré-conferir a conversa (${e.message}); sigo com cautela.`); }
+    if (!jaEstava && await textoNaCaixaDeEntrada(textoEnvio)) { jaEstava = true; registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: texto JÁ aparece como nossa última mensagem na caixa de entrada — marcado como enviado sem reenviar.`); }
     let r;
     if (jaEstava) r = { ok: true, thread: envio.__thread };
     else {
@@ -599,6 +612,7 @@ async function enviarUm(envio, { forcar = false } = {}) {
         let achou = null;
         try { const th = await navegador.lerThread(envio.username); achou = th && textoJaNaConversa(th.mensagens, textoEnvio) ? th : null; } catch { achou = null; }
         if (achou) { registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: envio sem confirmação visual, mas a mensagem ESTÁ na conversa — marcado ENVIADO.`); r = { ok: true, thread: achou.thread }; }
+        else if (await textoNaCaixaDeEntrada(textoEnvio)) { registrar('info', 'enviar', `#${envio.id} @${envio.username}: mensagem com link virou cartão na conversa; confirmada pela caixa de entrada ("Você: …") — marcado ENVIADO.`); r = { ok: true, thread: envio.__thread || null }; }
         else {
           db.prepare("UPDATE envios SET status='ERRO', erro=?, tentativas=tentativas+1 WHERE id=?").run(`INCERTO (não reenviar automaticamente): ${e.message}`.slice(0, 300), envio.id);
           registrar('erro', 'enviar', `#${envio.id} @${envio.username}: erro após o clique (${e.message}) e não achei o texto na conversa — ERRO para revisão humana, sem reenvio.`);
