@@ -771,6 +771,7 @@ rota('GET', '/api/serie-humor', ({ query }) => require('./serie_humor').placar({
 rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
+rota('POST', '/api/funil/cadastros', ({ body }) => { if (!body || typeof body.por_dia !== 'object') throw new ErroHttp(400, 'Envie { por_dia: { "AAAA-MM-DD": n } }'); return funilMod.salvarCadastrosApp(body.por_dia); });
 rota('GET', '/api/funil', ({ query }) => ({ funil: funilMod.funil({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }), ab: funilMod.testeAB() }));
 rota('GET', '/api/relatorio-semanal', async () => ({ dados: relatorioSemanal.dados(7), texto: await relatorioSemanal.montar() }));
 rota('POST', '/api/tiktok-metricas/coletar', () => tiktokMetricas.coletar({ origem: 'painel' }));

@@ -5,12 +5,31 @@
 // "Recebeu link" = alguma mensagem NOSSA enviada ao lead contém um dos links do produto.
 // Trial/cliente ainda são marcados à mão no painel (status do lead): o Radar não enxerga os cadastros do sistema.
 // ============================================================
-const { db } = require('./db');
+const { db, obterConfig, definirConfig } = require('./db');
 
 const um = (sql, ...a) => { try { return db.prepare(sql).get(...a) || {}; } catch { return {}; } };
 const todos = (sql, ...a) => { try { return db.prepare(sql).all(...a); } catch { return []; } };
 const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 1000) / 10) : 0);
 const LINK = "(e.texto LIKE '%wilprintflow.com.br%' OR e.texto LIKE '%wilprintflowapp.online%')";
+
+// Cadastros reais no app (contagem por dia, sem dado pessoal). O Radar não tem acesso ao banco do app: quem atualiza é a
+// sessão do Claude, pelo conector da Lovable (SELECT de contagem em auth.users), via POST /api/funil/cadastros.
+// Não dá para atribuir um cadastro a um lead do Direct; serve para ver se o volume de trial acompanha o trabalho do Radar.
+function cadastrosApp({ dias = 30 } = {}) {
+  let bruto = null; try { bruto = JSON.parse(obterConfig('funil_cadastros_app') || 'null'); } catch { bruto = null; }
+  if (!bruto || !bruto.por_dia) return null;
+  const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
+  const porDia = Object.entries(bruto.por_dia).filter(([d]) => d >= desde).sort((a, b) => b[0].localeCompare(a[0])).map(([dia, n]) => ({ dia, cadastros: Number(n) || 0 }));
+  return { total: porDia.reduce((s, x) => s + x.cadastros, 0), por_dia: porDia, atualizado_em: bruto.atualizado_em, dias };
+}
+function salvarCadastrosApp(porDia) {
+  const limpo = {};
+  for (const [dia, n] of Object.entries(porDia || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(dia) && Number.isFinite(Number(n))) limpo[dia] = Number(n);
+  let atual = {}; try { atual = (JSON.parse(obterConfig('funil_cadastros_app') || '{}').por_dia) || {}; } catch { atual = {}; }
+  const novo = { por_dia: { ...atual, ...limpo }, atualizado_em: new Date().toISOString() };
+  definirConfig('funil_cadastros_app', JSON.stringify(novo));
+  return cadastrosApp({ dias: 30 });
+}
 
 function funil({ dias = 30 } = {}) {
   const desde = new Date(Date.now() - dias * 86400000).toISOString();
@@ -34,7 +53,7 @@ function funil({ dias = 30 } = {}) {
       { nome: 'Receberam o link', n: comLink, taxa: pct(comLink, responderam) },
       { nome: 'Em trial', n: trial, taxa: pct(trial, comLink) },
       { nome: 'Clientes', n: clientes, taxa: pct(clientes, trial) },
-    ], followups, em_conversa: emConversa,
+    ], followups, em_conversa: emConversa, cadastros_app: cadastrosApp({ dias }),
   };
 }
 
@@ -58,4 +77,4 @@ function testeAB() {
   return { variantes, na_fila: naFila, leitura };
 }
 
-module.exports = { funil, testeAB };
+module.exports = { funil, testeAB, cadastrosApp, salvarCadastrosApp };

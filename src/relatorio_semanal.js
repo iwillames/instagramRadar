@@ -61,6 +61,7 @@ async function montar() {
     '<b>Funil (30 dias)</b>',
     funilMod.funil({ dias: 30 }).etapas.map((e) => `${e.nome} ${e.n}${e.taxa === null ? '' : ` (${e.taxa}%)`}`).join(' → '),
     `🧪 Teste A/B: ${funilMod.testeAB().leitura}`,
+    (() => { const c = funilMod.cadastrosApp({ dias: 7 }); return c ? `🆕 Cadastros reais no app (7 dias): <b>${c.total}</b> <i>(contagem de ${new Date(c.atualizado_em).toLocaleDateString('pt-BR')}; origem não identificada)</i>` : ''; })(),
     '',
     '<b>Audiência</b>',
     `📸 Instagram: <b>${x.ig.agora ?? '?'}</b> seguidores (${sinal(x.ig.delta)} na semana)`,

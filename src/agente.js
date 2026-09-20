@@ -42,6 +42,10 @@ const PADROES = {
   tiktok_negocio: 0,
   // Teste A/B de abertura das DMs (1 = metade dos leads recebe a variante B "pergunta primeiro")
   teste_ab: 1,
+  // Aquecimento antes da DM (20/09/2026): dos 30 leads que nunca seguimos, 0 responderam; dos 47 seguidos, 2.
+  // DM de desconhecido cai em "Solicitações de mensagem". A abordagem só sai depois que o lead foi seguido ou teve um post curtido há
+  // pelo menos `aquecer_horas`; se o aquecimento não acontecer em `aquecer_espera_max_h`, a DM sai assim mesmo (nunca trava a fila).
+  aquecer: 1, aquecer_horas: 18, aquecer_espera_max_h: 48,
 };
 
 // Reels publicados (vídeos do produto) — usados como segundo toque e como gancho por segmento.
@@ -92,7 +96,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
+const CHAVES_RASTREADAS = ['aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -656,6 +660,23 @@ function sanearEnviosPresos() {
   if (r.changes) registrar('aviso', 'enviar', `${r.changes} envio(s) estavam ENVIANDO quando o servidor subiu → ERRO para revisão (sem reenvio).`);
 }
 
+// Próximo envio aprovado. Réplicas e follow-ups saem direto; a ABORDAGEM espera o lead estar aquecido (seguido ou com post curtido
+// há aquecer_horas), salvo as criadas antes de a regra entrar no ar ou as que já esperaram aquecer_espera_max_h.
+function proximoEnvioAprovado(cfg) {
+  const ordem = "ORDER BY CASE e.tipo WHEN 'resposta' THEN 0 ELSE 1 END, e.criado_em LIMIT 1";
+  if (Number(cfg.aquecer) !== 1) return db.prepare(`SELECT e.* FROM envios e WHERE e.status='APROVADO' ${ordem}`).get();
+  let desde = obterConfig('agente_aquecer_desde');
+  if (!desde) { desde = agora(); definirConfig('agente_aquecer_desde', desde); }
+  const aquecido = new Date(Date.now() - Number(cfg.aquecer_horas || 18) * 3600000).toISOString();
+  const esperaMax = new Date(Date.now() - Number(cfg.aquecer_espera_max_h || 48) * 3600000).toISOString();
+  return db.prepare(`SELECT e.* FROM envios e LEFT JOIN leads l ON l.id = e.lead_id
+    WHERE e.status='APROVADO' AND (
+      e.tipo <> 'abordagem' OR e.criado_em < ? OR e.criado_em < ?
+      OR (l.seguido_em IS NOT NULL AND l.seguido_em <= ?)
+      OR EXISTS (SELECT 1 FROM engajamentos g WHERE g.username = l.username AND g.status = 'OK' AND g.criado_em <= ?)
+    ) ${ordem}`).get(desde, esperaMax, aquecido, aquecido);
+}
+
 async function enviarPendentes() {
   if (ocupado) return { pulado: `ocupado em ${ocupado}` };
   const cfg = obterCfg();
@@ -666,8 +687,8 @@ async function enviarPendentes() {
   const ultimo = ultimoEnvio();
   const fator = 0.7 + Math.random() * 0.8; // 0,7x a 1,5x do intervalo, para não parecer relógio
   if (ultimo && Date.now() - Date.parse(ultimo) < cfg.intervalo_min * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
-  const proximo = db.prepare("SELECT * FROM envios WHERE status='APROVADO' ORDER BY CASE tipo WHEN 'resposta' THEN 0 ELSE 1 END, criado_em LIMIT 1").get();
-  if (!proximo) return { pulado: 'fila vazia' };
+  const proximo = proximoEnvioAprovado(cfg);
+  if (!proximo) { const n = db.prepare("SELECT COUNT(*) n FROM envios WHERE status='APROVADO'").get().n; return { pulado: n ? `${n} abordagem(ns) aquecendo (curtir/seguir antes da DM)` : 'fila vazia' }; }
   ocupado = 'enviar';
   try { await enviarUm(proximo); return { enviado: proximo.id, username: proximo.username }; }
   catch (e) { return { erro: e.message, envio: proximo.id }; }
@@ -753,8 +774,10 @@ async function seguirContatados({ limite = 1 } = {}) {
   const candidatos = db.prepare(`SELECT id, username FROM leads l WHERE seguido_em IS NULL AND status <> 'DESCARTADO'
       AND lower(username) NOT IN ('willprintflow','iwi3dprint')
       AND (seguir_erro IS NULL OR atualizado_em < datetime('now','-1 day'))
-      AND (status IN ('CONTATADO','RESPONDEU','TRIAL') OR EXISTS (SELECT 1 FROM interacoes i WHERE lower(i.username) = lower(l.username) AND i.tipo = 'comentario'))
-    ORDER BY CASE WHEN EXISTS (SELECT 1 FROM interacoes i WHERE lower(i.username) = lower(l.username) AND i.tipo = 'comentario') THEN 0 ELSE 1 END, ultimo_contato DESC
+      AND (status IN ('CONTATADO','RESPONDEU','TRIAL') OR EXISTS (SELECT 1 FROM interacoes i WHERE lower(i.username) = lower(l.username) AND i.tipo = 'comentario')
+        OR EXISTS (SELECT 1 FROM envios e WHERE e.lead_id = l.id AND e.tipo = 'abordagem' AND e.status IN ('APROVADO','PENDENTE')))
+    ORDER BY CASE WHEN EXISTS (SELECT 1 FROM interacoes i WHERE lower(i.username) = lower(l.username) AND i.tipo = 'comentario') THEN 0
+      WHEN EXISTS (SELECT 1 FROM envios e WHERE e.lead_id = l.id AND e.tipo = 'abordagem' AND e.status IN ('APROVADO','PENDENTE')) THEN 1 ELSE 2 END, ultimo_contato DESC
     LIMIT ?`).all(Math.min(limite, cfg.seguir_max_dia - hoje));
   for (const c of candidatos) {
     if (ocupado) break;
@@ -892,7 +915,8 @@ function proximoAlvoEngajamento() {
       AND l.status NOT IN ('DESCARTADO') AND l.eh_business = 1
       AND NOT EXISTS (SELECT 1 FROM engajamentos e WHERE e.permalink = p.permalink)
       AND NOT EXISTS (SELECT 1 FROM engajamentos e WHERE e.username = l.username AND e.status = 'OK' AND e.criado_em >= ?)
-    ORDER BY CASE WHEN l.status IN ('CONTATADO','RESPONDEU','TRIAL') THEN 0 ELSE 1 END, p.publicado_em DESC LIMIT 40`).all(desde, tresDias);
+    ORDER BY CASE WHEN EXISTS (SELECT 1 FROM envios e WHERE e.lead_id = l.id AND e.tipo = 'abordagem' AND e.status IN ('APROVADO','PENDENTE')) THEN 0
+      WHEN l.status IN ('CONTATADO','RESPONDEU','TRIAL') THEN 1 ELSE 2 END, p.publicado_em DESC LIMIT 40`).all(desde, tresDias);
   for (const c of candidatos) {
     if (CONTAS_PROPRIAS.includes(String(c.username).toLowerCase())) continue;
     const q = qualificar(c, { legenda: c.legenda }); // mesma régua das DMs: fora fornecedores, concorrentes, cursos, perfis grandes

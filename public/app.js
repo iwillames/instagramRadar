@@ -862,7 +862,8 @@ async function carregarFunil() {
     <div class="funil-linha"><div class="funil-nome">${esc(e.nome)}</div>
       <div class="funil-barra"><span style="width:${Math.max(2, Math.round((e.n / topo) * 100))}%"></span></div>
       <div class="funil-num"><b>${e.n}</b>${e.taxa === null ? '' : ` <span class="muted">${e.taxa}% da etapa anterior</span>`}</div></div>`).join('');
-  document.getElementById('funil-nota').textContent = `${d.funil.followups} follow-up(s) no período. Trial e cliente são marcados à mão no lead: o Radar ainda não enxerga os cadastros do sistema.`;
+  const ca = d.funil.cadastros_app;
+  document.getElementById('funil-nota').textContent = `${d.funil.followups} follow-up(s) no período. ` + (ca ? `Cadastros reais no app no período: ${ca.total} (${ca.por_dia.slice(0, 6).map((x) => `${x.dia.slice(8)}/${x.dia.slice(5, 7)}: ${x.cadastros}`).join(' · ')}), atualizado em ${new Date(ca.atualizado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. Não dá para saber quais vieram do Direct; trial e cliente de um lead específico continuam marcados à mão.` : 'Trial e cliente são marcados à mão no lead: o Radar ainda não enxerga os cadastros do sistema.');
   const ab = d.ab;
   document.getElementById('funil-ab').innerHTML = `<p><b>${esc(ab.leitura)}</b></p>
     <table class="tabela"><thead><tr><th>Variante</th><th>Enviadas</th><th>Responderam</th><th>Taxa</th><th>Tamanho médio</th></tr></thead><tbody>
