@@ -321,6 +321,42 @@ async function limitePublicacao() {
     janela_horas: d.config ? Math.round(d.config.quota_duration / 3600) : null,
   };
 }
+// Carrossel (2 a 10 imagens). São três passos na API da Meta: um container por lâmina marcado como
+// is_carousel_item, um container-pai do tipo CAROUSEL com os filhos na ordem, e só então o media_publish.
+// O container-pai vale 24 h, então dá para preparar tudo e publicar depois, com o OK do Isaac.
+const CARROSSEL_MIN = 2;
+const CARROSSEL_MAX = 10;
+async function criarFilhoCarrossel(imagemUrl) {
+  const json = await chamar(`${igUserId()}/media`, { image_url: imagemUrl, is_carousel_item: 'true' }, { metodo: 'POST' });
+  return String(json.id);
+}
+async function prepararCarrossel({ imagens, legenda }) {
+  const urls = (imagens || []).map((u) => String(u).trim()).filter(Boolean);
+  if (urls.length < CARROSSEL_MIN || urls.length > CARROSSEL_MAX) {
+    throw new ErroGraph(`Carrossel aceita de ${CARROSSEL_MIN} a ${CARROSSEL_MAX} imagens; recebi ${urls.length}.`, { code: 0 });
+  }
+  const naoPublica = urls.filter((u) => !/^https:\/\//.test(u));
+  if (naoPublica.length) throw new ErroGraph(`A Meta baixa a imagem por HTTPS; estas não servem: ${naoPublica.join(', ')}`, { code: 0 });
+  const filhos = [];
+  for (const url of urls) {
+    const id = await criarFilhoCarrossel(url);
+    await aguardarContainer(id, { tentativas: 12, intervaloMs: 4000 });
+    filhos.push(id);
+  }
+  const json = await chamar(`${igUserId()}/media`, {
+    media_type: 'CAROUSEL', children: filhos.join(','), caption: legenda || '',
+  }, { metodo: 'POST' });
+  const pai = String(json.id);
+  await aguardarContainer(pai, { tentativas: 12, intervaloMs: 4000 });
+  return { container: pai, filhos };
+}
+// Publica um carrossel já preparado (ou prepara e publica, quando vierem as imagens).
+async function publicarCarrossel({ imagens, legenda, container }) {
+  const pai = container || (await prepararCarrossel({ imagens, legenda })).container;
+  const mediaId = await publicarContainer(pai);
+  return { creation_id: pai, media_id: mediaId };
+}
+
 // Atalho mantido para a rota antiga /api/publicar
 async function publicarImagem({ imagemUrl, legenda }) {
   const cid = await criarContainer({ tipo: 'IMAGE', imagemUrl, legenda });
@@ -477,6 +513,7 @@ module.exports = {
   descobrirContas, perfil, serieDiaria, insightsTotais, midias, insightsMidia,
   buscarHashtagId, postsHashtag, comentarios, responderComentario, marcacoes, businessDiscovery,
   publicarImagem, criarContainer, statusContainer, aguardarContainer, publicarContainer, detalhesMidia, limitePublicacao,
+  prepararCarrossel, publicarCarrossel, criarFilhoCarrossel, CARROSSEL_MIN, CARROSSEL_MAX,
   garantirPagina, conversas, mensagensDaConversa, enviarMensagem, responderPrivado,
   validarToken, renovarToken, configurarConta,
 };
