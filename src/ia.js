@@ -5,6 +5,7 @@
 // Sem isso, o sistema segue funcionando só com as palavras-chave do ICP.
 // ============================================================
 const config = require('./config');
+const calcMod = require('./calculadora');
 
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
@@ -210,9 +211,56 @@ async function detectarEscalada({ lead, historico = [] }) {
   });
 }
 
+const ESQUEMA_PECA = {
+  type: 'object',
+  properties: {
+    peso_g: { type: 'string' }, horas: { type: 'string' }, preco_kg: { type: 'string' },
+    watts: { type: 'string' }, tarifa_kwh: { type: 'string' }, custo_hora_maquina: { type: 'string' },
+    purga_pct: { type: 'string' }, falha_pct: { type: 'string' }, margem_pct: { type: 'string' },
+  },
+  required: ['peso_g', 'horas', 'preco_kg', 'watts', 'tarifa_kwh', 'custo_hora_maquina', 'purga_pct', 'falha_pct', 'margem_pct'],
+  additionalProperties: false,
+};
+
+// Lê da conversa os dados da peça que o LEAD informou. Só extrai: não calcula, não chuta.
+// Campo que o lead não disse volta como string vazia, e o padrão da calculadora entra no lugar.
+async function extrairDadosPeca(mensagens) {
+  if (!disponivel()) return {};
+  const conversa = (mensagens || []).slice(-8).map((m) => `${m.minha ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n');
+  const bruto = await gerarJson({
+    system: `${SISTEMA}\n\nVocê só EXTRAI números que o lead escreveu sobre UMA peça de impressão 3D. Nunca calcule preço, nunca estime o que ele não disse. O que o lead não disse volta como string vazia.\nTEMPO: sempre em horas decimais, convertendo o que ele escreveu — "45 minutos" vira "0.75", "1h30" vira "1.5", "2 horas e meia" vira "2.5", "um dia" vira "24". Esta é a única conversão permitida.\nPESO: sempre em gramas — "0,5 kg" da peça vira "500". Cuidado: "meio quilo de filamento" é o rolo, não a peça; na dúvida, deixe vazio.`,
+    prompt: `CONVERSA:\n${conversa}\n\nExtraia, apenas se o LEAD tiver dito: peso da peça em gramas (peso_g), tempo de impressão em horas (horas), preço do filamento por quilo (preco_kg), potência da impressora em watts (watts), tarifa de energia por kWh (tarifa_kwh), custo por hora de máquina (custo_hora_maquina), purga em % (purga_pct), taxa de falha em % (falha_pct) e margem de lucro em % (margem_pct). Responda no formato pedido.`,
+    schema: ESQUEMA_PECA, maxTokens: 1024,
+  });
+  const limpo = {};
+  for (const [k, v] of Object.entries(bruto || {})) { const n = calcMod.numero(v); if (n !== null && n > 0) limpo[k] = n; }
+  return limpo;
+}
+
+// Mensagem de segurança, escrita por código: usada quando a IA insiste em números que não são os nossos.
+function mensagemCalculoSegura(r, nome) {
+  const ola = nome ? `${String(nome).split(' ')[0]}, ` : '';
+  return `${ola}fiz a conta aqui com os seus números: só o filamento dá ${calcMod.brl(r.filamento)}, mas o custo real da peça é ${calcMod.brl(r.real)} — ${r.diff_pct}% a mais, contando purga, energia, desgaste da máquina e as falhas. Com ${r.entradas.margem_pct}% de margem, o preço de venda fica ${calcMod.brl(r.venda)}. Quer testar com outra peça sua? É de graça e sem cadastro: https://wilprintflowapp.online/calculadora`;
+}
+
 async function responderConversa(conversa, mensagens, lead) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const historico = (mensagens || []).slice(-12).map((m) => `${m.minha ? 'EU (WilPrintFlow)' : `LEAD (@${conversa.participante_username || '?'})`}: ${m.texto}`).join('\n');
+  // Entregar valor antes de pedir qualquer coisa: se o lead deu peso e tempo da peça, o número sai pronto
+  // na resposta. A conta é feita aqui, no código, com a fórmula da calculadora do app; a IA só escreve o texto.
+  // Limite do Isaac (26/09/2026): o Direct não vira calculadora de graça. Duas peças por lead;
+  // quem insistir recebe o link da calculadora, que faz quantas quiser sem ocupar o agente.
+  const calculosFeitos = (mensagens || []).filter((m) => m.minha && /custo real/i.test(m.texto || '') && /R\$/.test(m.texto || '')).length;
+  let calc = null, blocoCalc = '';
+  if (calculosFeitos >= calcMod.LIMITE_CALCULOS) {
+    blocoCalc = `\n\nLIMITE DE CÁLCULO: este lead já recebeu ${calculosFeitos} peças calculadas aqui no Direct. NÃO calcule mais nenhuma peça e NÃO cite nenhum valor em reais desta vez. Diga, sem soar ríspido, que para calcular várias peças a nossa calculadora resolve na hora, de graça e sem cadastro (mande o link dela), e que dentro do sistema esse cálculo sai sozinho em cada pedido, com o histórico guardado. Termine com uma pergunta sobre a operação dele.`;
+  } else try {
+    const dados = await extrairDadosPeca(mensagens);
+    if (calcMod.temDadosMinimos(dados)) {
+      calc = calcMod.calcular(dados);
+      blocoCalc = `\n\nENTREGA DE VALOR: o lead deu os dados de uma peça dele. Entregue o número NESTA mensagem, antes de qualquer link: é isso que mostra o valor do sistema. Depois ofereça a calculadora para ele testar outra peça.\n${calcMod.blocoParaIA(calc)}`;
+    }
+  } catch (e) { calc = null; blocoCalc = ''; }
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
@@ -227,7 +275,8 @@ async function responderConversa(conversa, mensagens, lead) {
         + '(3) Dê o PRÓXIMO PASSO MENOR POSSÍVEL, com o link certo da seção LINKS: na primeira réplica, quase sempre a CALCULADORA (30 segundos, sem cadastro, com uma peça dele) em vez de pedir cadastro; o cadastro direto só para quem disser que quer testar; o site para quem perguntar preço ou quiser ver o produto. Quando o link for o do cadastro ou o do site, cite "14 dias grátis, acesso completo, sem cartão". Não descreva o sistema inteiro: uma frase sobre o que ele resolve basta. '
         + '(5) Se o lead pedir para falar com uma pessoa, pedir ligação, telefone, WhatsApp ou reunião, ou disser que quer fechar/negociar: diga que o Isaac, fundador do WilPrintFlow, vai falar com ele pessoalmente aqui no Direct em breve e pergunte o melhor horário. Nunca informe telefone, e-mail ou WhatsApp, e não marque horário por conta própria. '
         + '(4) Termine com UMA pergunta aberta sobre a operação dele. Se ele perguntar quanto custa, responda direto com o preço da seção PREÇO (R$ 45 por mês, 14 dias grátis sem cartão) antes de qualquer outra coisa. Nunca invente outro preço, desconto, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
-        + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`,
+        + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`
+        + blocoCalc,
     }],
   });
   if (resp.stop_reason === 'refusal') throw new Error('A IA recusou responder esta conversa.');
@@ -240,6 +289,26 @@ async function responderConversa(conversa, mensagens, lead) {
     });
     const t2 = textoResposta(curto).trim();
     if (t2 && t2.length < texto.length) texto = t2;
+  }
+  // Trava anti-divergência: se a mensagem trouxer qualquer valor em R$ que não seja um dos calculados
+  // (ou o preço do sistema), ela não sai como está. Uma tentativa de correção; se insistir, vai a
+  // mensagem escrita por código, onde os números são os nossos por construção.
+  if (calc) {
+    // Duas exigências: nenhum valor estranho E o custo real presente. Nos valores baixos (chaveiro de 15 g)
+    // a IA tende a falar só de margem e engolir o número que é justamente o nosso argumento.
+    let conf = calcMod.conferir(texto, calc);
+    if (conf.ok && !texto.includes(calcMod.brl(calc.real))) conf = { ok: false, divergentes: [`faltou o custo real ${calcMod.brl(calc.real)}`] };
+    if (!conf.ok) {
+      try {
+        const corrigido = await obterCliente().messages.create({
+          model: config.ia.modelo, max_tokens: 1024, system: `${SISTEMA}\n\n${FATOS_PRODUTO}`, output_config: { effort: config.ia.effort },
+          messages: [{ role: 'user', content: `Esta mensagem de Direct trouxe valores em dinheiro que NÃO são os calculados pelo sistema: ${conf.divergentes.join(', ')}. Reescreva mantendo o mesmo tom e tamanho, usando SOMENTE estes valores, copiados exatamente:\n${calcMod.blocoParaIA(calc)}\n\nResponda só com a mensagem.\n\n"""${texto}"""` }],
+        });
+        const t3 = textoResposta(corrigido).trim();
+        if (t3 && calcMod.conferir(t3, calc).ok && t3.includes(calcMod.brl(calc.real))) { texto = t3; conf = { ok: true, divergentes: [] }; }
+      } catch (e) { /* cai na mensagem segura abaixo */ }
+    }
+    if (!conf.ok) texto = mensagemCalculoSegura(calc, lead && lead.nome);
   }
   return texto;
 }
@@ -381,4 +450,4 @@ DOR:\n${JSON.stringify(dor, null, 1)}\n\nREELS ANTERIORES: ${reelsAnteriores.map
 }
 
 module.exports = {
-  detectarEscalada, disponivel, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };
+  detectarEscalada, disponivel, extrairDadosPeca, mensagemCalculoSegura, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };
