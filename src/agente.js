@@ -1157,7 +1157,15 @@ async function responderComentariosProprios({ limite = 3 } = {}) {
       registrar('info', 'comentarios', `Respondeu o comentário de @${c.username}: "${texto}" (${c.permalink || ''})`);
     } catch (e) {
       registrar('erro', 'comentarios', `Falha ao responder @${c.username} pela API: ${e.message}`);
-      if (/permission|permiss|#10|#200/i.test(e.message)) { definirConfig('agente_responder_comentarios', 0); registrar('erro', 'comentarios', 'Resposta a comentários DESLIGADA: o token não tem permissão instagram_manage_comments.'); break; }
+      // Só desliga por falta de permissão de verdade. Em 26/09/2026 o recurso se desligou sozinho porque
+      // "#10" casava dentro de "(#100) Unsupported post request" — que é comentário apagado, não permissão.
+      const cod = Number(e.code || (String(e.message).match(/\((#?)(\d+)\)/) || [])[2] || 0);
+      if (cod === 10 || cod === 200 || cod === 190 || /permission|permiss[ãa]o/i.test(e.message)) {
+        definirConfig('agente_responder_comentarios', 0);
+        registrar('erro', 'comentarios', `Resposta a comentários DESLIGADA: o token não tem permissão (erro ${cod || '?'}).`);
+        break;
+      }
+      if (cod === 100) registrar('info', 'comentarios', `Comentário de @${c.username} não existe mais (apagado ou oculto); segui em frente.`);
     }
     await new Promise((ok) => setTimeout(ok, 5000 + Math.random() * 5000));
   }
