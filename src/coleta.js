@@ -283,8 +283,12 @@ async function sincronizarConversas() {
     lista = await ig.conversas(25);
   } catch (e) {
     resumo.erros.push(e.message);
+    // Falta de permissão vai pelo código da Graph (10, 200, 230, 190) ou pelo nome exato da permissão.
+    // O genérico /permission/ saiu em 26/09/2026: a mensagem de objeto apagado ("cannot be loaded due to
+    // missing permissions or reduced visibility") casava com ele e fazia o Radar acusar permissão faltando.
     resumo.permissao_faltando = e instanceof ig.ErroGraph
-      && (e.semPermissao || /permission|instagram_manage_messages|pages_manage_metadata|\(#10\)|\(#200\)/i.test(e.message));
+      && (e.semPermissao || [10, 190, 200, 230].includes(Number(e.codigo))
+        || /instagram_manage_messages|pages_manage_metadata/i.test(e.message));
     return resumo;
   }
   const meuIg = ig.igUserId();
