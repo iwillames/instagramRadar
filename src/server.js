@@ -30,9 +30,12 @@ const telegram = require('./telegram');
 const telegramAcoes = require('./telegram_acoes');
 const atividades = require('./atividades');
 const videoDiario = require('./video_diario');
+const carrossel = require('./carrossel');
 fabrica.semear();
 
 inicializar();
+carrossel.migrar();
+carrossel.sanear();
 
 const PUBLICO = path.join(config.raiz, 'public');
 const MIME = {
@@ -408,6 +411,20 @@ rota('POST', '/api/demo/limpar', () => { demo.limpar(); return { ok: true }; });
 // ---------------------------------------------------------------
 const obterPublicacao = (id) => db.prepare('SELECT * FROM publicacoes WHERE id=?').get(Number(id));
 const dadosContainer = (p) => ({ tipo: p.tipo, imagemUrl: p.imagem_url, videoUrl: p.video_url, legenda: p.legenda });
+// Carrossel: lista de URLs (array, JSON ou texto separado por espaço/linha/vírgula), na ordem das lâminas
+function listaImagens(v) {
+  if (Array.isArray(v)) return v.map((u) => String(u).trim()).filter(Boolean);
+  const t = String(v || '').trim();
+  if (!t) return [];
+  if (t.startsWith('[')) { try { return listaImagens(JSON.parse(t)); } catch { /* cai no texto */ } }
+  return t.split(/[\s,]+/).map((u) => u.trim()).filter(Boolean);
+}
+const imagensDe = (p) => listaImagens(p.imagens);
+function validarImagensCarrossel(urls) {
+  if (urls.length < ig.CARROSSEL_MIN || urls.length > ig.CARROSSEL_MAX) throw new ErroHttp(400, `Carrossel precisa de ${ig.CARROSSEL_MIN} a ${ig.CARROSSEL_MAX} imagens; recebi ${urls.length}.`);
+  const ruins = urls.filter((u) => !/^https:\/\//.test(u));
+  if (ruins.length) throw new ErroHttp(400, `A Meta baixa as imagens por HTTPS; estas não servem: ${ruins.join(', ')}`);
+}
 
 rota('GET', '/api/publicacoes', () => db.prepare(`SELECT * FROM publicacoes ORDER BY
     CASE status WHEN 'PUBLICANDO' THEN 0 WHEN 'AGENDADO' THEN 1 WHEN 'RASCUNHO' THEN 2 WHEN 'ERRO' THEN 3 ELSE 4 END,
@@ -418,7 +435,9 @@ rota('GET', '/api/publicacoes/limite', async () => {
 });
 rota('GET', '/api/publicacoes/sugerir-legenda', ({ query }) => conteudo.sugerirLegenda(query.i || 0));
 rota('POST', '/api/publicacoes', ({ body }) => {
-  const tipo = body.tipo === 'REELS' ? 'REELS' : 'IMAGE';
+  const tipo = body.tipo === 'REELS' ? 'REELS' : body.tipo === 'CAROUSEL' ? 'CAROUSEL' : 'IMAGE';
+  const imagens = tipo === 'CAROUSEL' ? listaImagens(body.imagens) : [];
+  if (tipo === 'CAROUSEL') validarImagensCarrossel(imagens);
   if (tipo === 'IMAGE' && !/^https?:\/\//.test(String(body.imagem_url || ''))) throw new ErroHttp(400, 'Informe a URL pública da imagem (JPEG).');
   if (tipo === 'REELS' && !/^https?:\/\//.test(String(body.video_url || ''))) throw new ErroHttp(400, 'Informe a URL pública do vídeo (MP4).');
   const legenda = String(body.legenda || '');
@@ -428,8 +447,9 @@ rota('POST', '/api/publicacoes', ({ body }) => {
   if (legenda.includes('??')) throw new ErroHttp(400, 'Legenda com "??" - sinal de acento ou emoji perdido na codificacao. Reenvie em UTF-8.');
   const agendar = body.agendar_para ? new Date(body.agendar_para).toISOString() : null;
   const status = body.status === 'RASCUNHO' || !agendar ? 'RASCUNHO' : 'AGENDADO';
-  const r = db.prepare(`INSERT INTO publicacoes(tipo, imagem_url, video_url, legenda, agendar_para, status, criado_em, atualizado_em)
-    VALUES(?,?,?,?,?,?,?,?)`).run(tipo, body.imagem_url || null, body.video_url || null, legenda, agendar, status, agora(), agora());
+  const r = db.prepare(`INSERT INTO publicacoes(tipo, imagem_url, video_url, imagens, legenda, agendar_para, status, criado_em, atualizado_em)
+    VALUES(?,?,?,?,?,?,?,?,?)`).run(tipo, tipo === 'CAROUSEL' ? imagens[0] : (body.imagem_url || null), body.video_url || null,
+    tipo === 'CAROUSEL' ? JSON.stringify(imagens) : null, legenda, agendar, status, agora(), agora());
   return obterPublicacao(r.lastInsertRowid);
 });
 rota('PATCH', '/api/publicacoes/:id', ({ params, body }) => {
@@ -438,6 +458,10 @@ rota('PATCH', '/api/publicacoes/:id', ({ params, body }) => {
   if (p.status === 'PUBLICADO') throw new ErroHttp(400, 'Publicação já feita; não pode ser alterada.');
   const sets = []; const vals = [];
   for (const k of ['legenda', 'imagem_url', 'video_url']) if (body[k] !== undefined) { sets.push(`${k}=?`); vals.push(body[k] || null); }
+  if (body.imagens !== undefined && p.tipo === 'CAROUSEL') {
+    const imgs = listaImagens(body.imagens); validarImagensCarrossel(imgs);
+    sets.push('imagens=?', 'imagem_url=?', 'container_id=NULL', 'container_status=NULL'); vals.push(JSON.stringify(imgs), imgs[0]);
+  }
   if (body.agendar_para !== undefined) { sets.push('agendar_para=?'); vals.push(body.agendar_para ? new Date(body.agendar_para).toISOString() : null); }
   if (body.status !== undefined) {
     const s = String(body.status).toUpperCase();
@@ -475,6 +499,12 @@ rota('POST', '/api/publicacoes/:id/testar', async ({ params }) => {
   if (modoAtual() !== 'REAL') throw new ErroHttp(400, 'Conecte a conta Instagram para testar.');
   const p = obterPublicacao(params.id);
   if (!p) throw new ErroHttp(404, 'Publicação não encontrada');
+  if (p.tipo === 'CAROUSEL') {
+    // Cria as lâminas e o álbum na Meta (vale 24 h) sem publicar
+    const prep = await ig.prepararCarrossel({ imagens: imagensDe(p), legenda: p.legenda });
+    db.prepare('UPDATE publicacoes SET container_id=?, container_status=?, erro=NULL, atualizado_em=? WHERE id=?').run(prep.container, 'FINISHED', agora(), p.id);
+    return { container_id: prep.container, filhos: prep.filhos.length, status_code: 'FINISHED', publicado: false };
+  }
   const cid = await ig.criarContainer(dadosContainer(p));
   await new Promise((r) => setTimeout(r, 2500));
   const s = await ig.statusContainer(cid);
@@ -490,7 +520,11 @@ async function publicarAgora(id) {
   db.prepare("UPDATE publicacoes SET status='PUBLICANDO', tentativas=tentativas+1, atualizado_em=? WHERE id=?").run(agora(), p.id);
   try {
     let cid = p.container_id;
-    if (!cid || ['ERROR', 'EXPIRED', 'PUBLISHED'].includes(p.container_status)) cid = await ig.criarContainer(dadosContainer(p));
+    // Container de carrossel expira em 24 h: se foi testado há mais tempo, monta de novo
+    const velho = p.tipo === 'CAROUSEL' && cid && (Date.now() - new Date(p.atualizado_em).getTime() > 23 * 3600000);
+    if (!cid || velho || ['ERROR', 'EXPIRED', 'PUBLISHED'].includes(p.container_status)) {
+      cid = p.tipo === 'CAROUSEL' ? (await ig.prepararCarrossel({ imagens: imagensDe(p), legenda: p.legenda })).container : await ig.criarContainer(dadosContainer(p));
+    }
     await ig.aguardarContainer(cid, { tentativas: p.tipo === 'REELS' ? 36 : 8, intervaloMs: 5000 });
     const mediaId = await ig.publicarContainer(cid);
     let permalink = null;
@@ -505,6 +539,27 @@ async function publicarAgora(id) {
   }
 }
 rota('POST', '/api/publicacoes/:id/publicar', async ({ params }) => publicarAgora(params.id));
+
+// ---------------------------------------------------------------
+// API - carrossel de custo real (lâminas geradas na Higgsfield, supervisor visual por lâmina)
+// ---------------------------------------------------------------
+rota('GET', '/api/carrosseis', () => ({ carrosseis: carrossel.listar(20), mcp: hfMcp.conectado(), ia: iaMod.disponivel() }));
+rota('GET', '/api/carrosseis/roteiro', ({ query }) => {
+  const num = (v) => { const n = Number(String(v || '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : null; };
+  const entradas = {};
+  if (query.peso_g) { if (num(query.peso_g) === null) throw new ErroHttp(400, 'Peso inválido.'); entradas.peso_g = num(query.peso_g); }
+  if (query.horas) { if (num(query.horas) === null) throw new ErroHttp(400, 'Horas inválidas.'); entradas.horas = num(query.horas); }
+  return carrossel.roteiroCustoPeca(entradas);
+});
+rota('GET', '/api/carrosseis/:id', ({ params }) => { const c = carrossel.ler(params.id); if (!c) throw new ErroHttp(404, 'Carrossel não encontrado'); return c; });
+rota('POST', '/api/carrosseis', ({ body }) => {
+  if (!hfMcp.conectado()) throw new ErroHttp(400, 'Conecte a conta Higgsfield (MCP) em Configurações para gerar as lâminas.');
+  let c;
+  try { c = carrossel.criar(body || {}); } catch (e) { throw new ErroHttp(400, e.message); }
+  carrossel.gerar(c.id).then((r) => console.log(`[carrossel] #${r.id} ${r.status} · ${r.creditos} créditos${r.erro ? ` · ${r.erro}` : ''}`))
+    .catch((e) => console.error('[carrossel]', e.message));
+  return c;
+});
 
 // ---------------------------------------------------------------
 // API - vídeos (Higgsfield) -> viram Reels

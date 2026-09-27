@@ -238,7 +238,7 @@
         <header class="tela-header">
           <div>
             <h2>Publicações</h2>
-            <p class="muted">Agende e publique fotos e Reels pela API oficial. A mídia precisa estar numa URL pública (JPEG ou MP4).</p>
+            <p class="muted">Agende e publique fotos, carrosséis e Reels pela API oficial. A mídia precisa estar numa URL pública (imagem por HTTPS ou MP4). No carrossel, cole as URLs das lâminas na ordem, separadas por espaço.</p>
           </div>
           <div class="acoes"><span class="muted" id="pub-limite"></span></div>
         </header>
@@ -253,6 +253,7 @@
                 <select id="pub-tipo" class="select">
                   <option value="IMAGE">Foto (JPEG por URL)</option>
                   <option value="REELS">Reels (MP4 por URL)</option>
+                  <option value="CAROUSEL">Carrossel (2 a 10 imagens por URL)</option>
                 </select>
                 <input type="url" id="pub-midia-url" class="input" placeholder="https://… (URL pública da imagem JPEG ou do vídeo MP4)" />
               </div>
@@ -274,6 +275,22 @@
             <div class="card-head"><h3>Fila e histórico</h3></div>
             <div id="publicacoes" class="lista"></div>
           </div>
+        </div>
+        <div class="card" id="card-carrossel">
+          <div class="card-head">
+            <div><h3>Carrossel de custo real</h3><p class="muted">A conta sai da calculadora do app (a mesma do Direct). A Higgsfield desenha 8 lâminas 4:5 na identidade clara, o supervisor confere cada número letra por letra e regenera o que sair errado (até 3 vezes). O resultado vira um rascunho aqui na fila: nada é publicado sem o seu clique.</p></div>
+          </div>
+          <form id="form-carrossel" class="form">
+            <div class="linha wrap">
+              <label class="chk">Peso da peça (g) <input type="number" id="car-peso" class="input" value="100" min="1" step="any" style="width:7em" /></label>
+              <label class="chk">Tempo de impressão (h) <input type="number" id="car-horas" class="input" value="4" min="0.1" step="any" style="width:7em" /></label>
+              <button class="btn" type="button" id="car-previa">Ver roteiro</button>
+              <button class="btn btn-primario" type="submit" id="car-gerar">Gerar carrossel</button>
+            </div>
+            <p class="muted" id="car-info">Custo estimado: 16 créditos (2 por lâmina), teto de 40 com as regenerações.</p>
+          </form>
+          <div id="car-roteiro" class="car-roteiro" hidden></div>
+          <div id="carrosseis" class="lista"></div>
         </div>
       </section>
 

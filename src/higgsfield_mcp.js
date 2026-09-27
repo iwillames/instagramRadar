@@ -240,8 +240,11 @@ async function custo(ferramenta, params) {
 }
 
 // Quadro inicial 9:16 na identidade da marca
-async function gerarImagem({ prompt, aspecto = '9:16', qualidade = 'high' }) {
+async function gerarImagem({ prompt, aspecto = '9:16', qualidade = 'high', referencias = [] }) {
   const params = { model: MODELO_IMAGEM, prompt, aspect_ratio: aspecto, quality: qualidade, count: 1, use_unlim: false };
+  // Referências (job_id ou media_id de imagens já geradas): mantêm o mesmo layout entre as lâminas de um carrossel
+  const refs = (referencias || []).filter(Boolean);
+  if (refs.length) params.medias = refs.map((value) => ({ value, role: 'image_references' }));
   const r = await submeterLiteral('generate_image', params);
   const jobId = primeiroJobId(r);
   if (!jobId) throw new ErroHiggsfieldMcp(`generate_image não devolveu job: ${String(r.texto).slice(0, 200)}`);

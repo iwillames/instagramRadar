@@ -547,8 +547,9 @@ async function carregarPublicacoes() {
   $('#publicacoes').innerHTML = lista.length ? lista.map((p) => `
     <div class="item"><img class="thumb" src="${esc(p.imagem_url || '')}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'"/>
       <div class="corpo">
-        <div class="titulo">${badge(p.status)} <span class="tag">${p.tipo === 'REELS' ? 'Reels' : 'Foto'}</span>${p.container_status ? ` <span class="tag" title="status do container na Meta">container ${esc(p.container_status)}</span>` : ''}</div>
+        <div class="titulo">${badge(p.status)} <span class="tag">${p.tipo === 'REELS' ? 'Reels' : p.tipo === 'CAROUSEL' ? `Carrossel · ${imagensPub(p).length} lâminas` : 'Foto'}</span>${p.container_status ? ` <span class="tag" title="status do container na Meta">container ${esc(p.container_status)}</span>` : ''}</div>
         <div class="texto">${esc(corta(p.legenda, 200)) || '(sem legenda)'}</div>
+        ${p.tipo === 'CAROUSEL' ? `<div class="laminas">${imagensPub(p).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener" title="lâmina ${i + 1}"><img src="${esc(u)}" alt="lâmina ${i + 1}" referrerpolicy="no-referrer" loading="lazy"/></a>`).join('')}</div>` : ''}
         <div class="meta">${p.agendar_para ? `<span>${p.status === 'PUBLICADO' ? 'agendado para' : 'sai em'} ${dataHoraBr(p.agendar_para)}</span>` : ''}${p.publicado_em ? `<span>publicado ${dataHoraBr(p.publicado_em)}</span>` : ''}${p.permalink ? `<a href="${esc(p.permalink)}" target="_blank" rel="noopener">ver no Instagram ↗</a>` : ''}${p.erro ? `<span class="neg">${esc(corta(p.erro, 160))}</span>` : ''}
           ${p.tiktok_publish_id ? `<span class="tag">TikTok: ${esc(p.tiktok_status || 'enviado')}${p.tiktok_musica ? ` · ♪ ${esc(corta(p.tiktok_musica, 40))}` : ''}</span>` : (p.tiktok_status === 'ERRO' ? `<span class="neg">TikTok: ${esc(corta(p.tiktok_erro, 120))}</span>` : '')}</div>
         <div class="acoes">
@@ -562,11 +563,61 @@ async function carregarPublicacoes() {
           ${p.status !== 'PUBLICADO' && p.status !== 'PUBLICANDO' ? `<button class="btn btn-mini btn-ghost" data-pub="${p.id}" data-acao="editar">editar</button><button class="btn btn-mini btn-perigo" data-pub="${p.id}" data-acao="excluir">excluir</button>` : ''}
         </div>
       </div></div>`).join('') : '<div class="vazio">Nenhuma publicação ainda. Crie a primeira ao lado.</div>';
+  carregarCarrosseis().catch(() => {});
 }
+
+// Carrossel de custo real: prévia do roteiro (sem custo) -> geração com supervisor -> rascunho na fila
+const rotuloCar = (s) => ({ GERANDO: 'Gerando', PRONTO: 'Pronto', REVISAR: 'Revisar', ERRO: 'Erro', CANCELADO: 'Cancelado' }[s] || s);
+let carPolling = null;
+async function carregarCarrosseis() {
+  const r = await api('/api/carrosseis');
+  const aviso = !r.mcp ? 'Conecte a conta Higgsfield (MCP) em Configurações para gerar as lâminas.' : (!r.ia ? 'IA indisponível: as lâminas sairão sem supervisor e ficarão para revisar.' : '');
+  $('#car-info').textContent = aviso || 'Custo estimado: 16 créditos (2 por lâmina), teto de 40 com as regenerações.';
+  $('#car-gerar').disabled = !r.mcp || r.carrosseis.some((c) => c.status === 'GERANDO');
+  $('#carrosseis').innerHTML = r.carrosseis.map((c) => {
+    const feitas = c.laminas.filter((l) => l.url).length;
+    return `<div class="item"><div class="corpo">
+      <div class="titulo"><span class="tag car-${c.status.toLowerCase()}">${rotuloCar(c.status)}</span> <b>#${c.id}</b> ${esc(c.tema)}</div>
+      <div class="meta"><span>${feitas}/${c.laminas.length} lâminas</span><span>${c.creditos} créditos</span>${c.publicacao_id ? `<span>virou o rascunho #${c.publicacao_id} na fila</span>` : ''}${c.erro ? `<span class="neg">${esc(corta(c.erro, 200))}</span>` : ''}</div>
+      <div class="laminas">${c.laminas.map((l) => l.url
+        ? `<a href="${esc(l.url)}" target="_blank" rel="noopener" title="lâmina ${l.n}: ${esc(l.textos.join(' / '))}${l.supervisao ? ` · supervisor ${l.supervisao.aprovado ? 'aprovou' : 'REPROVOU'} (nota ${l.supervisao.nota ?? '?'})` : ''}"><img class="${l.reprovada ? 'reprovada' : ''}" src="${esc(l.url)}" alt="lâmina ${l.n}" referrerpolicy="no-referrer" loading="lazy"/></a>`
+        : `<span class="lamina-vazia">${l.n}</span>`).join('')}</div>
+    </div></div>`;
+  }).join('') || '<div class="vazio">Nenhum carrossel gerado ainda.</div>';
+  const gerando = r.carrosseis.some((c) => c.status === 'GERANDO');
+  if (gerando && !carPolling) carPolling = setInterval(() => { if (!document.hidden) carregarCarrosseis().catch(() => {}); }, 15000);
+  if (!gerando && carPolling) { clearInterval(carPolling); carPolling = null; carregarPublicacoes(); }
+}
+const entradasCarrossel = () => ({ peso_g: $('#car-peso').value, horas: $('#car-horas').value });
+$('#car-previa').addEventListener('click', async () => {
+  try {
+    const e = entradasCarrossel();
+    const r = await api(`/api/carrosseis/roteiro?peso_g=${encodeURIComponent(e.peso_g)}&horas=${encodeURIComponent(e.horas)}`);
+    const el = $('#car-roteiro'); el.hidden = false;
+    el.innerHTML = `<ol>${r.laminas.map((l) => `<li>${l.textos.map((t, i) => (i === 0 ? `<b>${esc(t)}</b>` : esc(t))).join(' · ')}</li>`).join('')}</ol>
+      <details><summary>Legenda</summary><pre>${esc(r.legenda)}</pre></details>`;
+  } catch (err) { toast(err.message, 'erro'); }
+});
+$('#form-carrossel').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const e = entradasCarrossel();
+  if (!confirm(`Gerar o carrossel da peça de ${e.peso_g} g em ${e.horas} h?\n\n• 8 lâminas na Higgsfield (cerca de 16 créditos; teto de 40 com as regenerações)\n• Supervisor confere cada número\n• Vira rascunho na fila: nada é publicado sem o seu clique`)) return;
+  try {
+    const c = await api('/api/carrosseis', { metodo: 'POST', body: e });
+    toast(`Carrossel #${c.id} em geração. Leva alguns minutos.`, 'ok');
+    carregarCarrosseis();
+  } catch (err) { toast(err.message, 'erro'); }
+});
+function imagensPub(p) {
+  try { const l = JSON.parse(p.imagens || '[]'); return Array.isArray(l) ? l : []; } catch { return []; }
+}
+const separarUrls = (t) => String(t || '').split(/[\s,]+/).map((u) => u.trim()).filter(Boolean);
 function lerFormPublicacao() {
   const tipo = $('#pub-tipo').value;
   const url = $('#pub-midia-url').value.trim();
-  return { tipo, imagem_url: tipo === 'IMAGE' ? url : null, video_url: tipo === 'REELS' ? url : null, legenda: $('#pub-legenda').value, agendar_para: $('#pub-quando').value ? new Date($('#pub-quando').value).toISOString() : null };
+  const base = { tipo, legenda: $('#pub-legenda').value, agendar_para: $('#pub-quando').value ? new Date($('#pub-quando').value).toISOString() : null };
+  if (tipo === 'CAROUSEL') return { ...base, imagens: separarUrls(url) };
+  return { ...base, imagem_url: tipo === 'IMAGE' ? url : null, video_url: tipo === 'REELS' ? url : null };
 }
 function limparFormPublicacao() {
   $('#pub-midia-url').value = ''; $('#pub-legenda').value = ''; $('#pub-quando').value = '';
@@ -575,8 +626,9 @@ function limparFormPublicacao() {
 }
 $('#pub-legenda').addEventListener('input', () => { const n = $('#pub-legenda').value.length; const el = $('#pub-contador'); el.textContent = `${n} / 2200`; el.className = n > 2200 ? 'neg' : 'muted'; });
 $('#pub-midia-url').addEventListener('input', () => {
-  const url = $('#pub-midia-url').value.trim();
-  const ok = $('#pub-tipo').value === 'IMAGE' && /^https?:\/\//.test(url);
+  const tipo = $('#pub-tipo').value;
+  const url = tipo === 'CAROUSEL' ? (separarUrls($('#pub-midia-url').value)[0] || '') : $('#pub-midia-url').value.trim();
+  const ok = (tipo === 'IMAGE' || tipo === 'CAROUSEL') && /^https?:\/\//.test(url);
   $('#pub-preview').hidden = !ok;
   if (ok) $('#pub-preview img').src = url;
 });
@@ -686,7 +738,7 @@ document.addEventListener('click', async (ev) => {
     } else if (acao === 'editar') {
       const p = (await api('/api/publicacoes')).find((x) => String(x.id) === String(id));
       if (!p) return;
-      $('#pub-tipo').value = p.tipo; $('#pub-midia-url').value = p.imagem_url || p.video_url || ''; $('#pub-legenda').value = p.legenda || '';
+      $('#pub-tipo').value = p.tipo; $('#pub-midia-url').value = p.tipo === 'CAROUSEL' ? imagensPub(p).join(' ') : (p.imagem_url || p.video_url || ''); $('#pub-legenda').value = p.legenda || '';
       $('#pub-quando').value = paraDatetimeLocal(p.agendar_para); $('#form-publicacao').dataset.editando = p.id;
       $('#pub-midia-url').dispatchEvent(new Event('input')); $('#pub-legenda').dispatchEvent(new Event('input'));
       toast(`Editando publicação #${p.id}: salve como rascunho ou agende de novo`);

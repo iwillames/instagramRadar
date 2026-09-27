@@ -344,8 +344,10 @@ const ESQUEMA_QUADRO = {
   required: ['aprovado', 'nota', 'problemas', 'sugestao', 'descricao'],
   additionalProperties: false,
 };
-async function supervisionarQuadro({ imagemUrl, promptOriginal, tema, versaoClara = false }) {
+async function supervisionarQuadro({ imagemUrl, promptOriginal, tema, versaoClara = false, tipo = 'quadro', formato = '9:16', textosExatos = [] }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
+  // Lâmina de carrossel (27/09/2026): o que decide é o texto sair EXATO (números em reais), não a cena.
+  if (tipo === 'lamina') return supervisionarLamina({ imagemUrl, promptOriginal, tema, versaoClara, formato, textosExatos });
   const criterios = `Critérios (todos precisam passar):
 1. Paleta da marca: laranja como cor de destaque, preto e branco como base${versaoClara ? ' (versão CLARA: fundo branco/cinza-claro)' : ' (versão escura permitida)'}; sem outras cores dominantes.
 2. Faixa preta no rodapé com "WilPrintFlow" legível e grafado corretamente (dois L, um P maiúsculo, um F maiúsculo).
@@ -364,6 +366,41 @@ Critério "uau" (subjetivo, só desempata): a imagem chamaria atenção no feed?
       content: [
         { type: 'image', source: { type: 'url', url: imagemUrl } },
         { type: 'text', text: `${criterios}\n\nPROMPT USADO PARA GERAR:\n${promptOriginal}` },
+      ],
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou avaliar a imagem.');
+  return JSON.parse(textoResposta(resp));
+}
+
+// Supervisor de lâmina de carrossel. Hierarquia: texto exato > marca > legibilidade > estética.
+// Um número errado numa lâmina de custo derruba a credibilidade do post inteiro, então texto errado reprova sempre.
+async function supervisionarLamina({ imagemUrl, promptOriginal, tema, versaoClara, formato, textosExatos }) {
+  const lista = (textosExatos || []).map((t) => `  • "${t}"`).join('\n');
+  const criterios = `Critérios (todos precisam passar):
+1. TEXTO EXATO: cada texto abaixo aparece na imagem exatamente como escrito, letra por letra e número por número (vírgula decimal, "R$", "%" e "g" incluídos). Qualquer dígito trocado, letra inventada, palavra faltando ou texto extra com número REPROVA.
+${lista || '  (sem textos obrigatórios)'}
+2. Nenhum outro valor em reais, porcentagem ou número aparece além dos listados (exceto o contador de lâminas no formato "N/M").
+3. Paleta da marca: laranja como destaque, preto e branco como base${versaoClara ? ' (versão CLARA: fundo branco ou cinza muito claro)' : ''}; sem outras cores dominantes.
+4. Faixa preta no rodapé com "WilPrintFlow" legível e grafado corretamente (dois L, P e F maiúsculos).
+5. Texto em português do Brasil, grande e legível no celular; hierarquia clara (o número principal é o maior elemento).
+6. Formato ${formato} (retrato), sem elementos cortados nas bordas, sem marca d'água, sem objetos deformados.
+Critério "uau" (só desempata): a lâmina faria a pessoa passar para a próxima? Reprove só por falhas objetivas (1–6); use a nota para o subjetivo.`;
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 1024,
+    system: 'Você é o supervisor visual de carrosséis do WilPrintFlow (SaaS de precificação para quem imprime em 3D). Leia cada texto da imagem com atenção, compare caractere por caractere com a lista e responda no formato pedido.',
+    output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_QUADRO } },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'url', url: imagemUrl } },
+        { type: 'text', text: `Tema do carrossel: ${tema}
+
+${criterios}
+
+PROMPT USADO PARA GERAR:
+${promptOriginal}` },
       ],
     }],
   });

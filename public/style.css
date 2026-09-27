@@ -322,3 +322,19 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .funil-barra span { display: block; height: 100%; background: var(--laranja); border-radius: 6px; }
 .funil-num { text-align: right; font-size: 13.5px; }
 @media (max-width: 700px) { .funil-linha { grid-template-columns: 1fr; gap: 4px; } .funil-num { text-align: left; } }
+
+/* Carrossel (27/09/2026): tira de lâminas 4:5 e cartão do gerador */
+#card-carrossel { margin-top: 16px; }
+.laminas { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px; }
+.laminas a { display: block; line-height: 0; }
+.laminas img { width: 56px; height: 70px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); }
+.laminas img.reprovada { outline: 2px solid var(--vermelho); outline-offset: 1px; }
+.lamina-vazia { width: 56px; height: 70px; border-radius: 6px; border: 1px dashed var(--border); display: grid; place-items: center; color: var(--text-faint); font-size: 12px; }
+.car-roteiro { border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--card-soft); padding: 10px 14px; margin: 8px 0 12px; }
+.car-roteiro ol { margin: 0 0 8px; padding-left: 20px; }
+.car-roteiro li { margin: 3px 0; }
+.car-roteiro pre { white-space: pre-wrap; font: inherit; color: var(--text-soft); margin: 6px 0 0; }
+.tag.car-pronto { background: var(--verde-soft); color: var(--verde); }
+.tag.car-revisar { background: var(--amarelo-soft); color: var(--amarelo); }
+.tag.car-gerando { background: var(--azul-soft); color: var(--azul); }
+.tag.car-erro { background: var(--vermelho-soft); color: var(--vermelho); }
