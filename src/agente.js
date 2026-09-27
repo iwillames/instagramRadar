@@ -26,6 +26,8 @@ const telegram = require('./telegram');
 const MODOS = ['desligado', 'copiloto', 'autonomo'];
 const PADROES = {
   modo: 'copiloto', max_dia: 8, intervalo_min: 12, janela: '09:00-21:00',
+  // Teto próprio das réplicas: elas não disputam vaga com o alcance a frio (ver enviarPendentes).
+  resposta_max_dia: 12,
   prospectar_cada_min: 180, monitorar_cada_min: 20, max_fila: 10, responder_auto: 0,
   dias_post: 14, conta: '', visivel: 1, followup_dias: 3,
   seguir: 1, seguir_max_dia: 10, seguir_cada_min: 15,
@@ -96,7 +98,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
+const CHAVES_RASTREADAS = ['aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -140,12 +142,18 @@ function dentroDaJanela(janela) {
   const fim = Number(m[3]) * 60 + Number(m[4]);
   return ini <= fim ? (agoraMin >= ini && agoraMin <= fim) : (agoraMin >= ini || agoraMin <= fim);
 }
-function enviadosHoje() {
+function enviadosHoje(tipos = null) {
   const ini = `${hojeLocal()}T00:00:00`;
   // enviado_em é ISO UTC; compara pela data local convertendo o início do dia
   const inicioUtc = new Date(`${ini}`).toISOString();
-  return db.prepare("SELECT COUNT(*) AS n FROM envios WHERE status='ENVIADO' AND enviado_em >= ?").get(inicioUtc).n;
+  if (!tipos) return db.prepare("SELECT COUNT(*) AS n FROM envios WHERE status='ENVIADO' AND enviado_em >= ?").get(inicioUtc).n;
+  const marcas = tipos.map(() => '?').join(',');
+  return db.prepare(`SELECT COUNT(*) AS n FROM envios WHERE status='ENVIADO' AND enviado_em >= ? AND tipo IN (${marcas})`).get(inicioUtc, ...tipos).n;
 }
+// Quem escreveu para nós não entra no teto de alcance a frio: o teto existe para não parecermos robô
+// abordando desconhecido, não para deixar conversa viva sem resposta.
+const enviadosFrioHoje = () => enviadosHoje(['abordagem', 'followup']);
+const respostasHojeEnviadas = () => enviadosHoje(['resposta']);
 function ultimoEnvio() {
   const r = db.prepare("SELECT enviado_em FROM envios WHERE status='ENVIADO' ORDER BY enviado_em DESC LIMIT 1").get();
   return r ? r.enviado_em : null;
@@ -708,13 +716,22 @@ async function enviarPendentes() {
   const cfg = obterCfg();
   if (cfg.modo === 'desligado') return { pulado: 'agente desligado' };
   if (!dentroDaJanela(cfg.janela)) return { pulado: `fora da janela ${cfg.janela}` };
-  const hoje = enviadosHoje();
-  if (hoje >= cfg.max_dia) return { pulado: `limite diário atingido (${hoje}/${cfg.max_dia})` };
-  const ultimo = ultimoEnvio();
-  const fator = 0.7 + Math.random() * 0.8; // 0,7x a 1,5x do intervalo, para não parecer relógio
-  if (ultimo && Date.now() - Date.parse(ultimo) < cfg.intervalo_min * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
+  const hoje = enviadosFrioHoje();
   const proximo = proximoEnvioAprovado(cfg);
   if (!proximo) { const n = db.prepare("SELECT COUNT(*) n FROM envios WHERE status='APROVADO'").get().n; return { pulado: n ? `${n} abordagem(ns) aquecendo (curtir/seguir antes da DM)` : 'fila vazia' }; }
+  // Teto diário só para alcance a frio. Em 26/09/2026 duas réplicas ficaram 2 h e 7 h paradas porque o
+  // teto de 15 tinha sido gasto em abordagens e follow-ups — lead que responde não pode esperar o dia virar.
+  if (proximo.tipo === 'resposta') {
+    const jaRespondidas = respostasHojeEnviadas();
+    if (jaRespondidas >= cfg.resposta_max_dia) return { pulado: `teto de respostas atingido (${jaRespondidas}/${cfg.resposta_max_dia})` };
+  } else if (hoje >= cfg.max_dia) {
+    return { pulado: `limite diário atingido (${hoje}/${cfg.max_dia})` };
+  }
+  const ultimo = ultimoEnvio();
+  // Réplica espera bem menos que abordagem: a conversa está acontecendo agora.
+  const intervalo = proximo.tipo === 'resposta' ? Math.min(3, cfg.intervalo_min) : cfg.intervalo_min;
+  const fator = 0.7 + Math.random() * 0.8; // 0,7x a 1,5x do intervalo, para não parecer relógio
+  if (ultimo && Date.now() - Date.parse(ultimo) < intervalo * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
   ocupado = 'enviar';
   try { await enviarUm(proximo); return { enviado: proximo.id, username: proximo.username }; }
   catch (e) { return { erro: e.message, envio: proximo.id }; }
@@ -731,9 +748,9 @@ async function enviarTodos() {
   (async () => {
     try {
       while (true) {
-        if (enviadosHoje() >= cfg.max_dia) { loteEmAndamento.parado = `teto diário (${cfg.max_dia}) atingido`; break; }
         const proximo = db.prepare("SELECT * FROM envios WHERE status='APROVADO' ORDER BY CASE tipo WHEN 'resposta' THEN 0 WHEN 'followup' THEN 1 ELSE 2 END, criado_em LIMIT 1").get();
         if (!proximo) { loteEmAndamento.parado = 'fila vazia'; break; }
+        if (proximo.tipo !== 'resposta' && enviadosFrioHoje() >= cfg.max_dia) { loteEmAndamento.parado = `teto diário (${cfg.max_dia}) atingido`; break; }
         while (ocupado) await new Promise((r) => setTimeout(r, 2000));
         ocupado = 'enviar';
         try { await enviarUm(proximo, { forcar: true }); loteEmAndamento.enviados++; }
@@ -1158,7 +1175,7 @@ function iniciar() {
     if (cfg.modo === 'desligado' || ocupado) return;
     try {
       const r = await enviarPendentes();
-      if (r.enviado) registrar('info', 'agendador', `Envio #${r.enviado} concluído (${enviadosHoje()}/${cfg.max_dia} hoje)`);
+      if (r.enviado) registrar('info', 'agendador', `Envio #${r.enviado} concluído (${enviadosFrioHoje()}/${cfg.max_dia} a frio, ${respostasHojeEnviadas()} réplica(s) hoje)`);
     } catch (e) { registrar('erro', 'agendador', e.message); }
     const agoraMs = Date.now();
     if (Number(cfg.seguir) === 1 && agoraMs - (ultimaTentativa.seguir || 0) >= cfg.seguir_cada_min * 60000 && !ocupado) {
