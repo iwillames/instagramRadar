@@ -33,7 +33,7 @@ node --check src/X.js  # validação de sintaxe (não há lint nem testes automa
 | `navegador.js` | Chrome dedicado (perfil `dados/chrome-agente`). **Modo padrão `extensao`**: comandos vão pela `ponte.js` para a extensão em `extensao/` (long-poll `/api/ponte/*`). O modo `cdp` (porta 9333) existe como reserva, mas o Instagram detecta a depuração e força reCAPTCHA — não usar em produção. Envio de DM, leitura do Direct, autor de post. |
 | `ponte.js` + `extensao/` | Fila de comandos e a extensão MV3 (carregada "sem compactação" uma vez em chrome://extensions do perfil do agente). Ações executadas na aba do Instagram por `chrome.scripting`. |
 | `conteudo.js` | Identidade da marca (laranja/preto/branco), templates de legenda, resposta padrão. |
-| `ia.js` | Chamadas à API Claude (classificar lead, abordagem, resposta). Sempre com fallback sem IA. |
+| `ia.js` | Chamadas à API Claude (classificar lead, abordagem, resposta). Sempre com fallback sem IA. **Custo (02/10/2026)**: só abordagem e réplica usam `config.ia.modelo` (Sonnet 5.5, `IA_MODELO_DM`); todo o resto usa `config.ia.modeloLeve` (Haiku 4.5, `IA_MODELO_LEVE`, sem `effort`, que o Haiku recusa). Escalada para o Isaac é por palavra-chave, sem IA. Não voltar ao Opus nem criar chamada nova em laço sem marcar o item como resolvido (um comentário apagado gerou 26 chamadas/dia). |
 | `higgsfield.js` | Geração de imagem (Soul) e vídeo (DoP) na API `api.higgsfield.ai`; corpo JSON plano; `resolution` aceita só `720p|1080p`. |
 | `relatorio.js`, `demo.js`, `config.js` | Relatório diário, dados demo, leitura do `.env`. |
 

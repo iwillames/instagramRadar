@@ -406,7 +406,7 @@ const ETAPAS = {
   interacoes: coletarInteracoes,
   conversas: sincronizarConversas,
   leads: enriquecerLeads,
-  ia: () => classificarPendentesIa(10),
+  ia: () => classificarPendentesIa(3), // era 10; corte de custo da IA (02/10/2026)
 };
 
 async function executar(tipo = 'completa') {

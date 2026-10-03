@@ -88,7 +88,10 @@ module.exports = {
   },
   ia: {
     apiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),
-    modelo: process.env.IA_MODELO || 'claude-opus-5',
+    // Corte de custo (02/10/2026): Opus em tudo gastava rápido demais. Só o texto que vai para o lead
+    // (abordagem e réplica) usa o Sonnet; classificar, supervisionar, comentários, Telegram e roteiros vão no Haiku.
+    modelo: process.env.IA_MODELO_DM || 'claude-sonnet-5-5',
+    modeloLeve: process.env.IA_MODELO_LEVE || 'claude-haiku-4-5',
     effort: process.env.IA_EFFORT || 'low',
     ativa: String(process.env.IA_ATIVA || 'true').toLowerCase() === 'true',
   },

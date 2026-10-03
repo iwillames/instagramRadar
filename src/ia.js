@@ -22,7 +22,15 @@ function bemFormado(v) {
 }
 function obterCliente() {
   if (!cliente) cliente = new Anthropic({ apiKey: config.ia.apiKey });
-  return { messages: { create: (corpo, ...resto) => cliente.messages.create(bemFormado(corpo), ...resto) } };
+  return { messages: { create: (corpo, ...resto) => cliente.messages.create(bemFormado(semEffortSeHaiku(corpo)), ...resto) } };
+}
+// O Haiku 4.5 recusa output_config.effort (400); o resto do output_config (formato JSON) ele aceita.
+function semEffortSeHaiku(corpo) {
+  if (!/haiku/i.test(String(corpo.model || '')) || !corpo.output_config) return corpo;
+  const { effort, ...resto } = corpo.output_config;
+  const novo = { ...corpo, output_config: resto };
+  if (!Object.keys(resto).length) delete novo.output_config;
+  return novo;
 }
 
 function disponivel() {
@@ -78,7 +86,7 @@ async function classificarLead(lead) {
     score_por_palavras_chave: lead.score,
   };
   const resp = await obterCliente().messages.create({
-    model: config.ia.modelo,
+    model: config.ia.modeloLeve,
     max_tokens: 2048,
     system: SISTEMA,
     output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_LEAD } },
@@ -174,7 +182,7 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
     ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa dar um próximo passo com UM dos três links permitidos: https://wilprintflowapp.online/calculadora (padrão da primeira réplica: 30 segundos, sem cadastro, com uma peça do lead), https://wilprintflow.com.br (quem pergunta preço ou quer ver o produto) ou https://wilprintflowapp.online/auth (quem diz que quer testar); com site ou cadastro, citar os 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br, e REPROVE réplica que descreve o sistema inteiro em vez de propor o passo pequeno; afirma só o que está nos fatos do produto (R$ 45 por mês e 14 dias grátis sem cartão SÃO fatos permitidos; REPROVE qualquer outro preço, desconto ou condição, e REPROVE preço citado sem o lead ter perguntado ou demonstrado interesse em contratar); sem inventar prazo, integração ou recurso; curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
     : `Critérios para ABORDAGEM (primeira DM): ${regrasDm(variante)}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
   const resp = await obterCliente().messages.create({
-    model: config.ia.modelo,
+    model: config.ia.modeloLeve,
     max_tokens: 1024,
     system: `Você é o SUPERVISOR de qualidade das mensagens de prospecção do WilPrintFlow. Você não escreveu o texto; avalie com rigor e sem simpatia pelo redator. Aprove só o que passaria por uma mensagem escrita por um vendedor humano atencioso.\n\n${FATOS_PRODUTO}`,
     output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_SUPERVISAO } },
@@ -191,24 +199,21 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
 
 // Sugere a próxima resposta numa conversa do Direct, como vendedor consultivo
 // O lead quer falar com uma pessoa? (ordem do Isaac, 18/09/2026: o agente responde sozinho e só o aciona quando o lead realmente quer falar com ele)
-const ESQUEMA_ESCALADA = {
-  type: 'object',
-  properties: {
-    escalar: { type: 'boolean', description: 'true só quando o lead demonstra que quer falar com uma pessoa/o dono, pede ligação, telefone, WhatsApp ou reunião, quer negociar preço/plano/condição especial, diz que quer contratar/fechar, faz reclamação séria, ou pergunta algo que os fatos do produto não respondem' },
-    motivo: { type: 'string', description: 'Uma frase: por que acionar (ou não) o Isaac' },
-    resumo: { type: 'string', description: 'Duas frases para o Isaac: quem é o lead, o que ele quer e em que pé está a conversa' },
-    urgencia: { type: 'string', enum: ['alta', 'normal'] },
-  },
-  required: ['escalar', 'motivo', 'resumo', 'urgencia'],
-  additionalProperties: false,
-};
+// Desde 02/10/2026 é por palavra-chave, sem IA: era uma chamada a mais em toda réplica. Só olha o que o
+// lead escreveu depois da nossa última mensagem. Curiosidade ("como funciona?", "quanto custa?") não aciona.
+const SINAIS_ESCALADA = [
+  { re: /\b(lig(a|ar|ue|ação|acao)|telefone|celular|whats|zap|reuni[aã]o|chamada|videochamada|meet|call)\b/i, motivo: 'pediu ligação, telefone, WhatsApp ou reunião', urgencia: 'alta' },
+  { re: /\b(falar|conversar) com (algu[eé]m|uma pessoa|o dono|o respons[aá]vel|o isaac|voc[eê]s? pessoalmente)|\b(humano|atendente)\b/i, motivo: 'quer falar com uma pessoa', urgencia: 'alta' },
+  { re: /\b(quero (assinar|contratar|fechar|comprar)|vou (assinar|contratar|fechar)|como (fa[cç]o pra|eu) (assino|assinar|pago|pagar|contrato|contratar)|forma de pagamento|boleto|pix|nota fiscal|cnpj)\b/i, motivo: 'quer contratar ou pagar', urgencia: 'alta' },
+  { re: /\b(desconto|negoci|parcel|plano anual|mais barato|condi[cç][aã]o especial|cupom)/i, motivo: 'quer negociar preço ou condição', urgencia: 'normal' },
+  { re: /\b(reclam|golpe|spam|cancel|reembolso|devolu|procon|absurdo|n[aã]o funciona|deu erro|bug)/i, motivo: 'reclamação ou problema', urgencia: 'alta' },
+];
 async function detectarEscalada({ lead, historico = [] }) {
-  if (!disponivel()) return { escalar: false, motivo: motivoIndisponivel(), resumo: '', urgencia: 'normal' };
-  return gerarJson({
-    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\nVocê decide se o dono (Isaac) precisa entrar pessoalmente numa conversa de Direct. Seja criterioso: curiosidade ("como funciona?", "quanto custa?") o agente resolve sozinho e NÃO é motivo para acionar. Acione quando o lead quer gente de verdade ou está perto de fechar.`,
-    prompt: `LEAD: ${JSON.stringify({ username: lead.username, nome: lead.nome, bio: lead.biografia, seguidores: lead.seguidores, status: lead.status })}\n\nCONVERSA:\n${historico.slice(-12).map((m) => `${m.lado === 'nos' ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n')}\n\nResponda no formato pedido.`,
-    schema: ESQUEMA_ESCALADA, maxTokens: 1024,
-  });
+  const ultimaNossa = historico.map((m) => m.lado).lastIndexOf('nos');
+  const doLead = historico.slice(ultimaNossa + 1).filter((m) => m.lado !== 'nos').map((m) => String(m.texto || '')).join('\n');
+  const achado = doLead && SINAIS_ESCALADA.find((s) => s.re.test(doLead));
+  if (!achado) return { escalar: false, motivo: 'nenhum sinal de que quer falar com uma pessoa', resumo: '', urgencia: 'normal' };
+  return { escalar: true, motivo: achado.motivo, resumo: `@${lead.username} escreveu: "${doLead.slice(0, 220)}"`, urgencia: achado.urgencia };
 }
 
 const ESQUEMA_PECA = {
@@ -316,7 +321,7 @@ async function responderConversa(conversa, mensagens, lead) {
 async function resumoExecutivo(relatorio) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const resp = await obterCliente().messages.create({
-    model: config.ia.modelo,
+    model: config.ia.modeloLeve,
     max_tokens: 2048,
     system: SISTEMA,
     output_config: { effort: config.ia.effort },
@@ -357,7 +362,7 @@ async function supervisionarQuadro({ imagemUrl, promptOriginal, tema, versaoClar
 6. Formato vertical 9:16 (retrato) e composição que funciona como primeiro quadro de um Reel.
 Critério "uau" (subjetivo, só desempata): a imagem chamaria atenção no feed? Reprove só por falhas objetivas (1–6); use a nota para o subjetivo.`;
   const resp = await obterCliente().messages.create({
-    model: config.ia.modelo,
+    model: config.ia.modeloLeve,
     max_tokens: 1024,
     system: 'Você é o supervisor visual de criativos do WilPrintFlow (SaaS de precificação e gestão para quem imprime em 3D). Avalie a imagem com rigor e responda no formato pedido.',
     output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_QUADRO } },
@@ -387,7 +392,7 @@ ${lista || '  (sem textos obrigatórios)'}
 6. Formato ${formato} (retrato), sem elementos cortados nas bordas, sem marca d'água, sem objetos deformados.
 Critério "uau" (só desempata): a lâmina faria a pessoa passar para a próxima? Reprove só por falhas objetivas (1–6); use a nota para o subjetivo.`;
   const resp = await obterCliente().messages.create({
-    model: config.ia.modelo,
+    model: config.ia.modeloLeve,
     max_tokens: 1024,
     system: 'Você é o supervisor visual de carrosséis do WilPrintFlow (SaaS de precificação para quem imprime em 3D). Leia cada texto da imagem com atenção, compare caractere por caractere com a lista e responda no formato pedido.',
     output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_QUADRO } },
@@ -414,7 +419,7 @@ ${promptOriginal}` },
 async function gerarJson({ system, prompt, schema, maxTokens = 4096, effort }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const resp = await obterCliente().messages.create({
-    model: config.ia.modelo, max_tokens: maxTokens, system,
+    model: config.ia.modeloLeve, max_tokens: maxTokens, system,
     output_config: { effort: effort || config.ia.effort, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content: prompt }],
   });

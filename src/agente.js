@@ -1168,7 +1168,11 @@ async function responderComentariosProprios({ limite = 3 } = {}) {
         break;
       }
       // 100 (com subcódigo 33) é o comentário que sumiu: apagado, oculto ou de conta que nos bloqueou.
-      if (cod === 100) registrar('info', 'comentarios', `Comentário de @${c.username} não existe mais (apagado ou oculto); segui em frente.`);
+      // Marca como resolvido: sem isso o mesmo comentário voltava a cada 20 min e gastava uma chamada à IA toda vez (26 em 24 h, 02/10/2026).
+      if (cod === 100) {
+        db.prepare('UPDATE interacoes SET respondido=1, resposta=? WHERE id=?').run('[apagado] comentário não existe mais', c.id);
+        registrar('info', 'comentarios', `Comentário de @${c.username} não existe mais (apagado ou oculto); marcado como resolvido.`);
+      }
     }
     await new Promise((ok) => setTimeout(ok, 5000 + Math.random() * 5000));
   }

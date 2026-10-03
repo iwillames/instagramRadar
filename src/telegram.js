@@ -283,19 +283,19 @@ async function conversar(texto, chatId) {
   const contexto = {
     status: textoStatus().replace(/<[^>]+>/g, ''),
     semana_instagram: semana,
-    publicacoes: textoPublicacoes().replace(/<[^>]+>/g, '').slice(0, 2500),
-    respostas: textoRespostas().replace(/<[^>]+>/g, '').slice(0, 1500),
-    log_agente: modulos.agente.logRecente(15).map((l) => `${l.criado_em.slice(5, 16)} ${l.nivel} ${l.ciclo}: ${String(l.texto).slice(0, 140)}`),
+    publicacoes: textoPublicacoes().replace(/<[^>]+>/g, '').slice(0, 1200),
+    respostas: textoRespostas().replace(/<[^>]+>/g, '').slice(0, 700),
+    log_agente: modulos.agente.logRecente(8).map((l) => `${l.criado_em.slice(5, 16)} ${l.nivel} ${l.ciclo}: ${String(l.texto).slice(0, 120)}`),
   };
   await api('sendChatAction', { chat_id: chatId, action: 'typing' }, 10000).catch(() => {});
   let r;
   try {
     r = await modulos.ia.gerarJson({
       system: 'Você é o copiloto de marketing e vendas do WilPrintFlow (SaaS de gestão para quem vive de impressão 3D) e conversa com o Isaac, fundador, pelo Telegram. Use os dados do painel do Radar Instagram fornecidos. Seja prático: diga o que os números mostram, o que fazer e por quê. Não invente dados que não estão no contexto. Você não executa nada sozinho: no máximo sugere UM comando do bot, que só roda se o Isaac tocar no botão.',
-      prompt: `Contexto atual do painel (JSON):\n${JSON.stringify(contexto)}\n\nConversa recente:\n${h.map((m) => `${m.de}: ${m.texto}`).join('\n')}\n\nIsaac: ${texto}`,
+      prompt: `Contexto atual do painel (JSON):\n${JSON.stringify(contexto)}\n\nConversa recente:\n${h.slice(-6).map((m) => `${m.de}: ${m.texto}`).join('\n')}\n\nIsaac: ${texto}`,
       schema: ESQUEMA_CONVERSA,
-      maxTokens: 2000,
-      effort: 'medium',
+      maxTokens: 1000,
+      effort: 'low', // era medium; corte de custo de 02/10/2026 (contexto também encolheu pela metade)
     });
   } catch (e) { return enviar(`⚠️ A IA não respondeu: ${esc(e.message)}`, { chatId }); }
   h.push({ de: 'Isaac', texto: String(texto).slice(0, 800) }, { de: 'Copiloto', texto: String(r.resposta).slice(0, 1200) });
