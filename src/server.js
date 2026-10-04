@@ -624,7 +624,7 @@ async function gerarVideoEmSegundoPlano(id) {
           up({ etapa: tentativa === 1 ? 'imagem' : `imagem (tentativa ${tentativa})` });
           const img = await hfMcp.gerarImagem({ prompt });
           melhor = melhor && melhor.nota >= 0 ? melhor : { ...img, nota: -1 };
-          if (!iaMod.disponivel()) { melhor = { ...img, nota: null }; break; }
+          if (!iaMod.disponivel() || videosSemIa.has(id)) { melhor = { ...img, nota: null }; if (videosSemIa.has(id)) laudos.push('sem supervisor de IA (linha sem consumo de API); conferência pelo Isaac na prévia'); break; }
           let laudo;
           try { laudo = await iaMod.supervisionarQuadro({ imagemUrl: img.url, promptOriginal: prompt, tema: v.tema || '', versaoClara: /clar[ao]|light|white background|fundo branco/i.test(v.prompt_imagem || '') }); }
           catch (e) { laudos.push(`tentativa ${tentativa}: supervisor indisponível (${e.message})`); melhor = { ...img, nota: null }; break; }
@@ -766,11 +766,15 @@ rota('POST', '/api/videos/:id/reel', ({ params, body }) => publicarReelNosDois(p
 // API - Fábrica de Reels (grafo) e catálogo de dores/Reels
 // ---------------------------------------------------------------
 // Registra um vídeo e dispara a geração (quadro + animação) em segundo plano; usado pela fábrica e pelo Telegram
-function criarVideoRegistro({ tema, prompt_imagem, prompt_video, modelo }) {
+// Vídeos que não podem gastar a API do Claude (TikTok Negócio, 03/10/2026): o quadro sai sem supervisor de IA;
+// quem confere é o Isaac na prévia do Telegram. Em memória: um reinício no meio já perde o vídeo de qualquer jeito.
+const videosSemIa = new Set();
+function criarVideoRegistro({ tema, prompt_imagem, prompt_video, modelo, semIa = false }) {
   const m = hfMcp.modeloVideo(modelo).id;
   const r = db.prepare(`INSERT INTO videos(tema, prompt_imagem, prompt_video, modelo, imagem_url, status, etapa, criado_em, atualizado_em)
     VALUES(?,?,?,?,NULL,'GERANDO','imagem',?,?)`).run(tema || null, prompt_imagem, prompt_video, m, agora(), agora());
   const id = Number(r.lastInsertRowid);
+  if (semIa) videosSemIa.add(id);
   gerarVideoEmSegundoPlano(id).catch((e) => console.error('[video]', e.message));
   return id;
 }
@@ -825,6 +829,7 @@ rota('GET', '/api/serie-humor', ({ query }) => require('./serie_humor').placar({
 // Gera já o vídeo diário (mesmo fluxo das 18:30: prévia no Telegram com botão de cancelar, publicação no horário)
 rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
+rota('GET', '/api/ia/uso', ({ query }) => iaMod.resumoUso(new Date(Date.now() - (Number(query.dias) || 1) * 86400000).toISOString()));
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
 rota('POST', '/api/funil/cadastros', ({ body }) => { if (!body || typeof body.por_dia !== 'object') throw new ErroHttp(400, 'Envie { por_dia: { "AAAA-MM-DD": n } }'); return funilMod.salvarCadastrosApp(body.por_dia); });
 rota('GET', '/api/funil', ({ query }) => ({ funil: funilMod.funil({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }), ab: funilMod.testeAB() }));
@@ -1308,6 +1313,22 @@ servidor.listen(config.porta, () => {
     tiktokNegocio.iniciar({ agente, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, aoVideoPronto: telegramAcoes.aoVideoPronto });
     tiktokMetricas.iniciar({ agente, telegram });
     relatorioSemanal.iniciar({ agente, telegram, hfMcp });
+    // Gasto da API do Claude (medido por chamada em ia_uso): hoje e últimos 7 dias, por origem
+    telegram.registrarComando('uso_ia', ({ chatId }) => {
+      const meiaNoite = new Date(); meiaNoite.setHours(0, 0, 0, 0);
+      const hoje = iaMod.resumoUso(meiaNoite.toISOString());
+      const semana = iaMod.resumoUso(new Date(Date.now() - 7 * 86400000).toISOString());
+      const usd = (v) => `US$ ${(v || 0).toFixed(3)}`;
+      const linhas = [
+        '🧠 <b>Uso da API do Claude</b>',
+        `Hoje: <b>${hoje.total.chamadas}</b> chamadas · <b>${usd(hoje.total.custo)}</b>`,
+        `7 dias: ${semana.total.chamadas} chamadas · ${usd(semana.total.custo)}`,
+        '', '<b>Hoje, por origem</b> (mais caro primeiro):',
+        ...hoje.linhas.slice(0, 10).map((l) => `• ${l.origem} · ${String(l.modelo).replace('claude-', '')} · ${l.chamadas}× · ${usd(l.custo)}`),
+        '<i>Custo estimado pela tabela de preços; o valor oficial é o do console da Anthropic.</i>',
+      ];
+      return telegram.enviar(linhas.join('\n'), { chatId });
+    }, { ajuda: 'quanto o Radar gastou da API do Claude hoje e na semana', secao: 'Relatórios' });
     const cfgAgente = agente.obterCfg();
     console.log(`  Agente:   ${cfgAgente.modo} (até ${cfgAgente.max_dia} DMs/dia, janela ${cfgAgente.janela})`);
   }

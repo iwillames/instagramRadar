@@ -22,11 +22,30 @@ let emExecucao = false;
 
 // Temas em rodízio (o gancho é a pergunta que o público digita na busca)
 const TEMAS = [
-  { chave: 'quanto-cobrar', titulo: 'Quanto cobrar por uma impressão 3D?', frase: 'Peso × preço do quilo não é preço, é chute: entra energia, desgaste, falha e o seu tempo.', lista: ['filamento é só uma parte do custo', 'energia e desgaste da máquina entram na conta', 'a peça que falhou também tem de ser paga'], resolve_com: 'o WilPrintFlow calcula o custo real por peça e mostra a margem antes de você mandar o preço' },
-  { chave: 'produtos-que-vendem', titulo: 'Produtos de impressão 3D que vendem e quase ninguém fala', frase: 'Organizadores sob medida, acessórios de board game e adaptadores de acessibilidade têm demanda alta e pouca concorrência.', lista: ['organizadores sob medida para gaveta e cabo', 'acessórios para board game (cartas, peças)', 'adaptadores ergonômicos de acessibilidade'], resolve_com: 'com fila de produção e custo por peça você sabe qual desses dá lucro de verdade' },
-  { chave: '3-nichos', titulo: '3 nichos pouco explorados na impressão 3D', frase: 'Todo mundo cai em vaso, action figure e chaveiro; o dinheiro está onde a personalização resolve um problema específico.', lista: ['peças de reposição para eletrodomésticos', 'suportes e gabaritos para oficinas', 'sinalização e brindes para pequenas empresas'], resolve_com: 'cada pedido vira orçamento com custo real e prazo, sem planilha' },
-  { chave: 'comecar-negocio', titulo: 'Quer começar um negócio com impressão 3D?', frase: 'Uma impressora, um nicho e uma conta certa: quem começa cobrando por grama fecha em seis meses.', lista: ['escolha um nicho, não "qualquer coisa"', 'saiba o custo por hora da sua máquina', 'controle a fila para não prometer prazo no chute'], resolve_com: 'o WilPrintFlow faz a conta e a fila por você; teste grátis' },
+  { chave: 'quanto-cobrar', titulo: 'Quanto cobrar por uma impressão 3D?', frase: 'Peso × preço do quilo não é preço, é chute: entra energia, desgaste, falha e o seu tempo.', lista: ['filamento é só uma parte do custo', 'energia e desgaste da máquina entram na conta', 'a peça que falhou também tem de ser paga'], resolve_com: 'o WilPrintFlow calcula o custo real por peça e mostra a margem antes de você mandar o preço',
+    cena: 'a Brazilian maker at a workbench holding a freshly printed orange part next to a running 3D printer, a small kitchen scale and a phone with a calculator open', fala: 'Faz a conta antes de cobrar.' },
+  { chave: 'produtos-que-vendem', titulo: 'Produtos de impressão 3D que vendem e quase ninguém fala', frase: 'Organizadores sob medida, acessórios de board game e adaptadores de acessibilidade têm demanda alta e pouca concorrência.', lista: ['organizadores sob medida para gaveta e cabo', 'acessórios para board game (cartas, peças)', 'adaptadores ergonômicos de acessibilidade'], resolve_com: 'com fila de produção e custo por peça você sabe qual desses dá lucro de verdade',
+    cena: 'a Brazilian maker at a workbench with neatly arranged 3D printed drawer organizers, board game card holders and an ergonomic grip adapter, a 3D printer running behind', fala: 'Isso aqui vende muito.' },
+  { chave: '3-nichos', titulo: '3 nichos pouco explorados na impressão 3D', frase: 'Todo mundo cai em vaso, action figure e chaveiro; o dinheiro está onde a personalização resolve um problema específico.', lista: ['peças de reposição para eletrodomésticos', 'suportes e gabaritos para oficinas', 'sinalização e brindes para pequenas empresas'], resolve_com: 'cada pedido vira orçamento com custo real e prazo, sem planilha',
+    cena: 'a Brazilian maker in a small workshop showing a 3D printed replacement knob for an appliance, a tool holder jig and a small printed business sign, a 3D printer running behind', fala: 'O dinheiro está no nicho.' },
+  { chave: 'comecar-negocio', titulo: 'Quer começar um negócio com impressão 3D?', frase: 'Uma impressora, um nicho e uma conta certa: quem começa cobrando por grama fecha em seis meses.', lista: ['escolha um nicho, não "qualquer coisa"', 'saiba o custo por hora da sua máquina', 'controle a fila para não prometer prazo no chute'], resolve_com: 'o WilPrintFlow faz a conta e a fila por você',
+    cena: 'a young Brazilian entrepreneur at a home desk with a single 3D printer running, a notebook showing an order queue and a freshly printed orange part', fala: 'Comece com a conta certa.' },
 ];
+
+// Roteiro montado em código, sem a API do Claude (pedido do Isaac, 03/10/2026). Tudo vem do tema;
+// a conferência é humana, na prévia do Telegram. Fala única de até 6 palavras e música, como as regras de roteiro.
+const HASHTAGS = '#impressao3d #impressora3d #impressao3dbrasil';
+function roteiroSemIa(tema, duracao) {
+  const maiuscula = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  return {
+    tema: tema.titulo,
+    versao_clara: false,
+    prompt_imagem: `Photorealistic vertical 9:16 frame, real workshop. ${tema.cena}. Natural light, color palette strictly orange accents with black and white. Large bold Brazilian Portuguese text at the top of the frame: "${tema.titulo}". A black strip at the bottom with the brand name "WilPrintFlow" in orange, clearly legible.`,
+    prompt_video: `One continuous shot, no cuts, ${duracao} seconds. Slow camera push-in. The 3D printer keeps printing with small realistic movements; the person picks up the printed part, looks at it, then looks at the camera. Near the end the person says one short line in clear, slow Brazilian Portuguese: "${tema.fala}". Soft instrumental background music from start to end, with subtle workshop ambient sound. The bottom black strip with "WilPrintFlow" stays still.`,
+    legenda_instagram: `${tema.titulo}\n\n${tema.lista.map((l) => `🟠 ${maiuscula(l)}`).join('\n')}\n\n✅ ${maiuscula(tema.resolve_com)}.\n\nTeste grátis no link da bio: 14 dias, acesso completo, sem cartão.\n\nE você, como faz hoje? Comenta aí 👇\n\n${HASHTAGS}`,
+    titulo_tiktok: `${tema.titulo} Comenta aí 👇 ${HASHTAGS}`.slice(0, 150),
+  };
+}
 
 // Grade da semana: dia (0=domingo) → horário de publicação sugerido e modelo
 const GRADE = {
@@ -63,7 +82,6 @@ async function executar({ forcar = false, temaChave = null, modelo = null } = {}
   }
   emExecucao = true;
   try {
-    if (!d.ia.disponivel()) throw new Error('IA indisponível');
     if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
     const tema = (temaChave && TEMAS.find((t) => t.chave === temaChave)) || proximoTema();
     const mod = modelo || (slot ? slot.modelo : 'veo3_1_lite_som');
@@ -74,31 +92,20 @@ async function executar({ forcar = false, temaChave = null, modelo = null } = {}
     let custo = null;
     try { const [img, vid] = await Promise.all([d.hfMcp.custo('generate_image', { model: d.hfMcp.MODELO_IMAGEM, prompt: 'preflight', aspect_ratio: '9:16', quality: 'high' }), d.hfMcp.custo('generate_video', { model: m.modeloId || m.id, prompt: 'preflight', aspect_ratio: '9:16', ...m.params })]); custo = (img.creditos || 0) + (vid.creditos || 0); } catch { custo = null; }
     const orc = await orcamento.checar(d.hfMcp, custo ?? 0);
-    if (!orc.ok) { log('aviso', `TikTok Negócio adiado pelo orçamento: ${orc.motivo}`); avisar(`💳 <b>TikTok Negócio adiado</b>\n${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
+    // Adiado conta como "o de hoje já foi": sem isso o laço de 1 min repetia o aviso no Telegram a janela inteira (03/10/2026)
+    if (!orc.ok) { if (!forcar) definirConfig('tiktok_negocio_ultimo', hoje); log('aviso', `TikTok Negócio adiado pelo orçamento: ${orc.motivo}`); avisar(`💳 <b>TikTok Negócio adiado</b>\n${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
 
     definirConfig('tiktok_negocio_ultimo', hoje);
     definirConfig(`tiktok_negocio_tema_${tema.chave}`, agora());
     log('info', `TikTok Negócio: tema "${tema.titulo}" · ${duracao} s com ${mod} (${custo ?? '?'} créditos)`);
     avisar(`🎯 <b>TikTok Negócio</b> começou\nTema: <b>${esc(tema.titulo)}</b>\n${duracao} s · ${custo ?? '?'} créditos · publicação sugerida ${slot ? slot.publicar : 'quando aprovar'}\nVai chegar a prévia com os botões; nada sai sem o seu OK.`);
 
-    // roteiro no formato TikTok (pergunta + lista de 3 na tela + uma fala + música), com supervisor
-    const dor = { chave: `tiktok-${tema.chave}`, titulo: tema.titulo, frase: tema.frase, evidencias: 'Formato que mais engaja makers no TikTok BR (análise de 18/09/2026)', resolve_com: tema.resolve_com, segmentos: ['geral'] };
-    const extra = `FORMATO TIKTOK "NEGÓCIO DE IMPRESSÃO 3D" (obrigatório):\n- O gancho é a PERGUNTA do título, escrita grande na tela nos primeiros 2 s: "${tema.titulo}".\n- Depois aparecem, uma por vez, estas 3 linhas curtas na tela (pode encurtar, não mude o sentido): 1) ${tema.lista[0]}; 2) ${tema.lista[1]}; 3) ${tema.lista[2]}.\n- Fecha com a solução em uma linha na tela: "${tema.resolve_com}".\n- Cena real de bancada/print farm (impressora rodando, peça, celular, notebook com a tela do WilPrintFlow), fotorrealista, NÃO desenho animado.\n- Uma única fala curta no fim (até 6 palavras), ex.: "Faz a conta antes de cobrar."; música de fundo instrumental do início ao fim.\n- titulo_tiktok: a pergunta + "comenta aí" + 3 hashtags entre #impressao3d #impressora3d #impressao3dbrasil #filamento3d #3dprinting.\n- legenda_instagram: começa pela pergunta, lista os 3 itens com emoji, fecha com a solução, "Teste grátis no link da bio", pede comentário.`;
-    const reelsAnteriores = d.fabrica.listarReels();
-    let roteiro = null; let correcao = '';
-    for (let rodada = 1; rodada <= 2; rodada++) {
-      roteiro = await d.ia.redigirRoteiro({ dor, reelsAnteriores, correcao, extra, duracaoSeg: duracao });
-      if (String(roteiro.titulo_tiktok || '').length > 150) roteiro.titulo_tiktok = String(roteiro.titulo_tiktok).slice(0, 150);
-      let v = null;
-      try { v = await d.ia.supervisionarRoteiro({ roteiro, dor, reelsAnteriores }); } catch (e) { v = { aprovado: true }; log('aviso', `Supervisor de roteiro FALHOU (roteiro seguiu sem conferência): ${e.message}`); }
-      if (v.aprovado) break;
-      correcao = [v.sugestao, ...(v.problemas || [])].filter(Boolean).join('; ');
-      log('aviso', `Supervisor reprovou o roteiro (rodada ${rodada}): ${correcao.slice(0, 200)}`);
-    }
+    // roteiro no formato TikTok (pergunta + lista de 3 + uma fala + música), montado em código: zero chamada ao Claude
+    const roteiro = roteiroSemIa(tema, duracao);
     if (/�/.test(roteiro.legenda_instagram || '') || String(roteiro.legenda_instagram || '').includes('??')) throw new Error('legenda veio com caracteres corrompidos');
 
-    // vídeo (a partir daqui gasta crédito) com a legenda já gravada
-    const videoId = d.criarVideo({ tema: `TikTok Negócio · ${roteiro.tema}`, prompt_imagem: `${roteiro.prompt_imagem}${roteiro.versao_clara ? ' LIGHT version: white/light-grey background, orange accents.' : ''}`, prompt_video: roteiro.prompt_video, modelo: mod });
+    // vídeo (a partir daqui gasta crédito) com a legenda já gravada; semIa = quadro sem supervisor de IA
+    const videoId = d.criarVideo({ tema: `TikTok Negócio · ${roteiro.tema}`, prompt_imagem: roteiro.prompt_imagem, prompt_video: roteiro.prompt_video, modelo: mod, semIa: true });
     db.prepare('UPDATE videos SET legenda=?, titulo_tiktok=?, atualizado_em=? WHERE id=?').run(roteiro.legenda_instagram, roteiro.titulo_tiktok, agora(), videoId);
     orcamento.registrarGasto(custo ?? 0);
     definirConfig(`tiktok_negocio_video_${hoje}`, String(videoId));

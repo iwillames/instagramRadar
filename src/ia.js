@@ -22,7 +22,43 @@ function bemFormado(v) {
 }
 function obterCliente() {
   if (!cliente) cliente = new Anthropic({ apiKey: config.ia.apiKey });
-  return { messages: { create: (corpo, ...resto) => cliente.messages.create(bemFormado(semEffortSeHaiku(corpo)), ...resto) } };
+  return { messages: { create: (corpo, ...resto) => {
+    const origem = origemDaChamada();
+    return cliente.messages.create(bemFormado(semEffortSeHaiku(corpo)), ...resto).then((resp) => { registrarUso(origem, resp); return resp; });
+  } } };
+}
+
+// Medição de gasto (03/10/2026): toda chamada grava modelo, tokens e custo estimado em ia_uso.
+// Preço em US$ por milhão de tokens: [entrada, saída, leitura de cache, escrita de cache].
+const PRECOS = { 'claude-sonnet-5-5': [2, 10, 0.2, 2.5], 'claude-haiku-4-5': [1, 5, 0.1, 1.25], 'claude-opus-5': [5, 25, 0.5, 6.25] };
+const IGNORAR_NA_PILHA = /^(Object\.create|create|gerarJson|obterCliente|origemDaChamada|Promise|new Promise)$/;
+function origemDaChamada() {
+  for (const linha of String(new Error().stack || '').split('\n').slice(2)) {
+    const m = linha.match(/at (?:async )?([\w$.]+) \(/);
+    const nome = m ? m[1].replace(/^(Object|Module)\./, '') : '';
+    if (nome && !IGNORAR_NA_PILHA.test(nome)) return nome;
+  }
+  return '?';
+}
+function registrarUso(origem, resp) {
+  try {
+    const u = resp.usage || {};
+    const modelo = String(resp.model || '');
+    const p = PRECOS[Object.keys(PRECOS).find((k) => modelo.startsWith(k))] || [0, 0, 0, 0];
+    const custo = ((u.input_tokens || 0) * p[0] + (u.output_tokens || 0) * p[1] + (u.cache_read_input_tokens || 0) * p[2] + (u.cache_creation_input_tokens || 0) * p[3]) / 1e6;
+    const { db, agora } = require('./db');
+    db.prepare('INSERT INTO ia_uso(criado_em, origem, modelo, entrada, saida, cache_leitura, cache_escrita, custo_usd) VALUES(?,?,?,?,?,?,?,?)')
+      .run(agora(), origem, modelo, u.input_tokens || 0, u.output_tokens || 0, u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0, custo);
+  } catch { /* medir nunca derruba a chamada */ }
+}
+
+// Resumo do gasto desde `desdeIso`, por origem e modelo (mais caro primeiro)
+function resumoUso(desdeIso) {
+  const { db } = require('./db');
+  const linhas = db.prepare(`SELECT origem, modelo, COUNT(*) chamadas, SUM(entrada + cache_leitura + cache_escrita) entrada, SUM(saida) saida, SUM(custo_usd) custo
+    FROM ia_uso WHERE criado_em >= ? GROUP BY origem, modelo ORDER BY custo DESC`).all(desdeIso);
+  const total = linhas.reduce((t, l) => ({ chamadas: t.chamadas + l.chamadas, custo: t.custo + (l.custo || 0) }), { chamadas: 0, custo: 0 });
+  return { desde: desdeIso, total, linhas };
 }
 // O Haiku 4.5 recusa output_config.effort (400); o resto do output_config (formato JSON) ele aceita.
 function semEffortSeHaiku(corpo) {
@@ -492,4 +528,4 @@ DOR:\n${JSON.stringify(dor, null, 1)}\n\nREELS ANTERIORES: ${reelsAnteriores.map
 }
 
 module.exports = {
-  detectarEscalada, disponivel, extrairDadosPeca, mensagemCalculoSegura, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };
+  detectarEscalada, disponivel, extrairDadosPeca, resumoUso, mensagemCalculoSegura, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };

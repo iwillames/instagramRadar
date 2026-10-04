@@ -234,6 +234,20 @@ function criarEsquema() {
       criado_em       TEXT NOT NULL
     );
 
+    -- Uso da API do Claude, uma linha por chamada (03/10/2026: o Isaac achou o gasto alto; medir antes de cortar)
+    CREATE TABLE IF NOT EXISTS ia_uso (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      criado_em     TEXT NOT NULL,
+      origem        TEXT,      -- função que chamou (ex.: mensagemAbordagem, supervisionar)
+      modelo        TEXT,
+      entrada       INTEGER,   -- tokens de entrada sem cache
+      saida         INTEGER,
+      cache_leitura INTEGER,
+      cache_escrita INTEGER,
+      custo_usd     REAL       -- estimado pela tabela de preços em ia.js
+    );
+    CREATE INDEX IF NOT EXISTS ix_ia_uso_data ON ia_uso(criado_em);
+
     -- Grafo (loops trabalhador -> supervisor encadeados): cada execução guarda o estado nó a nó
     CREATE TABLE IF NOT EXISTS grafo_execucoes (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
