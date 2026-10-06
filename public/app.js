@@ -970,7 +970,7 @@ async function carregarAgente() {
   $('#envios').innerHTML = envios.length ? envios.map((e) => {
     const editavel = ['PENDENTE', 'APROVADO', 'ERRO', 'CANCELADO'].includes(e.status);
     return `<div class="item ${e.status === 'PENDENTE' ? 'pendente' : ''}" data-envio-item="${e.id}"><div class="corpo">
-      <div class="titulo">${badge(e.status)} ${e.tipo === 'resposta' ? '<span class="badge resposta">resposta</span>' : (e.tipo === 'followup' ? '<span class="badge ia">follow-up · Reel</span>' : '')}
+      <div class="titulo">${badge(e.status)} ${e.tipo === 'resposta' ? '<span class="badge resposta">resposta</span>' : (e.tipo === 'followup' ? '<span class="badge ia">follow-up · Reel</span>' : (e.tipo === 'retomada' ? '<span class="badge resposta">retomada · qui/sáb manhã</span>' : ''))}
         <a href="${linkIg(e.username)}" target="_blank" rel="noopener">@${esc(e.username)}</a>
         ${e.lead_nome ? `<span class="muted">${esc(corta(e.lead_nome, 40))}</span>` : ''}
         ${e.classificacao ? badge(e.classificacao) : ''} ${e.seguidores !== null && e.seguidores !== undefined ? `<span class="muted">${fmt(e.seguidores)} seg.</span>` : ''}

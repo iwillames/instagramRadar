@@ -857,6 +857,8 @@ rota('POST', '/api/agente/executar', async ({ body }) => {
     if (ciclo === 'engajar') return { ok: true, resultado: await agente.engajarUm() };
     if (ciclo === 'comentarios') return { ok: true, resultado: await agente.responderComentariosProprios({ limite: Number(body.limite) || 3 }) };
     if (ciclo === 'followup') return { ok: true, resultado: await agente.followUps({ limite: Number(body.limite) || 5 }) };
+    // simular=true só mostra quem receberia; ignorarDia=true permite o dry-run fora de qui/sáb (nasce PENDENTE do mesmo jeito)
+    if (ciclo === 'retomada') return { ok: true, resultado: await agente.retomadas({ limite: Number(body.limite) || 2, simular: Boolean(body.simular), ignorarDia: Boolean(body.ignorarDia) }) };
     if (ciclo === 'seguir') return { ok: true, resultado: await agente.seguirContatados({ limite: Number(body.limite) || 1 }) };
     throw new ErroHttp(400, 'Ciclo inválido: use abrir, prospectar, monitorar ou enviar');
   } catch (e) {

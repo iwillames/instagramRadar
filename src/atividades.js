@@ -15,6 +15,7 @@ const CICLOS = {
   monitorar: { cat: 'lead', icone: '👀', titulo: 'Direct' },
   prospectar: { cat: 'lead', icone: '🔎', titulo: 'Prospecção' },
   followup: { cat: 'dm', icone: '🔁', titulo: 'Follow-up' },
+  retomada: { cat: 'dm', icone: '🤝', titulo: 'Retomada' },
   seguir: { cat: 'engajamento', icone: '➕', titulo: 'Seguir' },
   engajar: { cat: 'engajamento', icone: '❤️', titulo: 'Engajamento' },
   grafo: { cat: 'conteudo', icone: '🏭', titulo: 'Fábrica de Reels' },
