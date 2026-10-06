@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Radar Instagram · WilPrintFlow</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" />
 </head>
 <body>
   <div class="app">
@@ -108,6 +109,10 @@
             </div>
           </div>
           <div class="aovivo-agora" id="aovivo-agora"></div>
+          <div class="cena-wrap">
+            <canvas id="cena-canvas" width="384" height="120" aria-label="Oficina dos robôs: cada robô mostra uma frente do gestor trabalhando"></canvas>
+            <div class="cena-rotulos" id="cena-rotulos"></div>
+          </div>
           <div class="aovivo-lista" id="aovivo-lista"><div class="muted">Carregando…</div></div>
         </div>
         <div class="grid-2">
@@ -602,6 +607,7 @@
 
     <div class="toasts" id="toasts"></div>
   </div>
+  <script src="aovivo-cena.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

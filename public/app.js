@@ -168,6 +168,8 @@ async function aoVivoAtualizar() {
   aoVivoAgora(d.agora);
   const conhecidos = new Set(aoVivo.itens.map((i) => i.id));
   const novos = d.itens.filter((i) => !conhecidos.has(i.id));
+  // oficina dos robôs: efeitos só para o que chegou depois da primeira carga
+  if (window.cenaAoVivo) window.cenaAoVivo.atualizar(d.agora, d.itens, aoVivo.desde ? novos : []);
   if (novos.length) {
     const primeiraCarga = !aoVivo.desde;
     aoVivo.itens = [...novos, ...aoVivo.itens].sort((x, y) => (y.quando || '').localeCompare(x.quando || '')).slice(0, aoVivo.maximo);
