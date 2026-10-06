@@ -831,7 +831,11 @@ rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/ia/uso', ({ query }) => iaMod.resumoUso(new Date(Date.now() - (Number(query.dias) || 1) * 86400000).toISOString()));
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
-rota('POST', '/api/funil/cadastros', ({ body }) => { if (!body || typeof body.por_dia !== 'object') throw new ErroHttp(400, 'Envie { por_dia: { "AAAA-MM-DD": n } }'); return funilMod.salvarCadastrosApp(body.por_dia); });
+rota('POST', '/api/funil/cadastros', ({ body }) => {
+  if (!body || (typeof body.por_dia !== 'object' && !Array.isArray(body.do_direct))) throw new ErroHttp(400, 'Envie { por_dia: { "AAAA-MM-DD": n }, do_direct: [{ username, dia }] }');
+  const cadastros = typeof body.por_dia === 'object' ? funilMod.salvarCadastrosApp(body.por_dia) : funilMod.cadastrosApp({ dias: 30 });
+  return { ...(cadastros || {}), trials: Array.isArray(body.do_direct) ? funilMod.marcarTrials(body.do_direct) : null };
+});
 rota('GET', '/api/funil', ({ query }) => ({ funil: funilMod.funil({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }), ab: funilMod.testeAB() }));
 rota('GET', '/api/relatorio-semanal', async () => ({ dados: relatorioSemanal.dados(7), texto: await relatorioSemanal.montar() }));
 rota('POST', '/api/tiktok-metricas/coletar', () => tiktokMetricas.coletar({ origem: 'painel' }));
@@ -866,7 +870,8 @@ rota('POST', '/api/agente/executar', async ({ body }) => {
       const historico = db.prepare('SELECT m.minha, m.texto FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id)
         .map((m) => ({ lado: m.minha ? 'nos' : 'lead', texto: m.texto }));
       if (body.mensagem) historico.push({ lado: 'lead', texto: String(body.mensagem) });
-      return { ok: true, resultado: { username: lead.username, ...(await agente.gerarResposta(lead, historico)) } };
+      const resp = await agente.gerarResposta(lead, historico);
+      return { ok: true, resultado: { username: lead.username, ...resp, texto: agente.comUtm(resp.texto, lead.username) } };
     }
     if (ciclo === 'retomada') return { ok: true, resultado: await agente.retomadas({ limite: Number(body.limite) || 2, simular: Boolean(body.simular), ignorarDia: Boolean(body.ignorarDia) }) };
     if (ciclo === 'seguir') return { ok: true, resultado: await agente.seguirContatados({ limite: Number(body.limite) || 1 }) };

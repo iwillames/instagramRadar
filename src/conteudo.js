@@ -57,7 +57,7 @@ function respostaPadrao(textoRecebido, lead) {
     return `${oi} É R$ 45 por mês, sem fidelidade, e antes disso você tem 14 dias grátis, acesso completo, sem cartão. Está tudo em https://wilprintflow.com.br: cadastrando uma impressora, o custo real de um pedido seu sai já no primeiro dia.`;
   }
   if (/link|site|onde|como (eu )?(testo|come[çc]o|cadastro)/.test(t)) {
-    return `${oi} O cadastro é por aqui: https://wilprintflowapp.online/auth (14 dias grátis, acesso completo, sem cartão). O próprio sistema te guia para cadastrar a impressora e o primeiro pedido, e o custo real da peça sai na hora.`;
+    return `${oi} O cadastro é por aqui: https://wilprintflowapp.online/cadastro (14 dias grátis, acesso completo, sem cartão). O próprio sistema te guia para cadastrar a impressora e o primeiro pedido, e o custo real da peça sai na hora.`;
   }
   if (/planilha|excel|caderno|m[ée]todo|calcul|margem/.test(t)) {
     return `${oi} Boa, ter um método já te coloca à frente da maioria. Pra tirar a prova, ${conta}`;

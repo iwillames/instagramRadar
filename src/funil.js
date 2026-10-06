@@ -14,7 +14,10 @@ const LINK = "(e.texto LIKE '%wilprintflow.com.br%' OR e.texto LIKE '%wilprintfl
 
 // Cadastros reais no app (contagem por dia, sem dado pessoal). O Radar não tem acesso ao banco do app: quem atualiza é a
 // sessão do Claude, pelo conector da Lovable (SELECT de contagem em auth.users), via POST /api/funil/cadastros.
-// Não dá para atribuir um cadastro a um lead do Direct; serve para ver se o volume de trial acompanha o trabalho do Radar.
+// Desde 05/10/2026 os links do Direct levam utm_campaign=<username do lead>, que o app grava em profiles.origem_cadastro.
+// A mesma sessão manda `do_direct` (lista de usernames que se cadastraram) e o lead vira TRIAL sozinho (ver marcarTrials).
+// Consulta no conector: SELECT origem_cadastro->>'utm_campaign' AS username, created_at::date AS dia FROM profiles
+//   WHERE origem_cadastro->>'utm_medium' = 'dm'  (sem e-mail nem nome: só o username que nós mesmos pusemos no link).
 function cadastrosApp({ dias = 30 } = {}) {
   let bruto = null; try { bruto = JSON.parse(obterConfig('funil_cadastros_app') || 'null'); } catch { bruto = null; }
   if (!bruto || !bruto.por_dia) return null;
@@ -77,4 +80,21 @@ function testeAB() {
   return { variantes, na_fila: naFila, leitura };
 }
 
-module.exports = { funil, testeAB, cadastrosApp, salvarCadastrosApp };
+// Cadastro atribuído pela UTM: lead que ainda não é TRIAL/CLIENTE passa a TRIAL, com nota no histórico.
+// Nunca rebaixa (CLIENTE fica CLIENTE) e nunca mexe em DESCARTADO sem registrar.
+function marcarTrials(doDireto) {
+  const leads = require('./leads');
+  const r = { marcados: [], ja_estavam: [], sem_lead: [] };
+  for (const item of doDireto || []) {
+    const username = String((item && item.username) || item || '').trim().replace(/^@/, '').toLowerCase();
+    if (!username) continue;
+    const lead = um('SELECT id, status FROM leads WHERE lower(username)=?', username);
+    if (!lead.id) { r.sem_lead.push(username); continue; }
+    if (['TRIAL', 'CLIENTE'].includes(lead.status)) { r.ja_estavam.push(username); continue; }
+    leads.atualizarLead(lead.id, { status: 'TRIAL', nota: `Cadastrou-se no app pelo link do Direct (utm_campaign=${username}${item && item.dia ? `, ${item.dia}` : ''}). Marcado TRIAL automaticamente.` });
+    r.marcados.push(username);
+  }
+  return r;
+}
+
+module.exports = { funil, testeAB, cadastrosApp, salvarCadastrosApp, marcarTrials };

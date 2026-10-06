@@ -548,6 +548,22 @@ async function followUps({ limite = 5 } = {}) {
 }
 
 // ---------------------------------------------------------------
+// Rastreio (05/10/2026): o app guarda a PRIMEIRA origem (utm_*) no navegador e grava em
+// profiles.origem_cadastro no cadastro. utm_campaign = username do lead → dá para saber qual
+// conversa virou teste. Entra depois do supervisor, só nos links do app e do site.
+// ---------------------------------------------------------------
+function comUtm(texto, username) {
+  if (!texto || !username) return texto;
+  const campanha = encodeURIComponent(String(username).toLowerCase());
+  return String(texto).replace(/https?:\/\/(?:wilprintflowapp\.online|wilprintflow\.com\.br)[^\s"'<>)]*/g, (url) => {
+    const fim = (url.match(/[.,;:!?]+$/) || [''])[0]; // pontuação de fim de frase não é parte do link
+    const base = fim ? url.slice(0, -fim.length) : url;
+    if (/[?&]utm_/.test(base)) return url;
+    return `${base}${base.includes('?') ? '&' : '?'}utm_source=instagram&utm_medium=dm&utm_campaign=${campanha}${fim}`;
+  });
+}
+
+// ---------------------------------------------------------------
 // Retomada: quem respondeu e parou na nossa réplica recebe UMA pergunta curta
 // ("testou uma peça? ficou dúvida?") com o teste grátis. Ver PADROES.retomada.
 // ---------------------------------------------------------------
@@ -562,7 +578,7 @@ function retomadaTemplate(lead, { calculadora = false } = {}) {
   let nome = saudacao(lead).replace(/^Oi, |^Fala, /, '').replace(/!$/, '');
   if (nome.startsWith('@') || nome.replace(/[^\p{L}]/gu, '').length < 3) nome = ''; // "@user.pf," ou "L," soam como robô
   const abre = calculadora ? 'chegou a testar uma peça sua na calculadora que te mandei?' : 'conseguiu dar uma olhada no WilPrintFlow?';
-  const texto = `${nome ? `${nome}, passando` : 'Passando'} rapidinho: ${abre} O jeito mais rápido de tirar a prova é pegar uma peça que você já vende e ver se o preço bate com a sua conta. Se preferir, me manda aqui o peso, as horas de impressão e quanto você cobra nela que eu faço a conta e te devolvo o custo real. E se quiser rodar seus pedidos de verdade no sistema, são 14 dias grátis, acesso completo, sem cartão: https://wilprintflowapp.online/auth — Isaac`;
+  const texto = `${nome ? `${nome}, passando` : 'Passando'} rapidinho: ${abre} O jeito mais rápido de tirar a prova é pegar uma peça que você já vende e ver se o preço bate com a sua conta. Se preferir, me manda aqui o peso, as horas de impressão e quanto você cobra nela que eu faço a conta e te devolvo o custo real. E se quiser rodar seus pedidos de verdade no sistema, são 14 dias grátis, acesso completo, sem cartão: https://wilprintflowapp.online/cadastro — Isaac`;
   return texto.replace(/\s+/g, ' ').trim();
 }
 
@@ -602,7 +618,7 @@ async function retomadas({ limite = 2, simular = false, ignorarDia = false } = {
     resumo.candidatos++;
     if (vagas <= 0) continue;
     const calculadora = msgs.some((m) => m.minha && /calculadora/i.test(m.texto || ''));
-    const texto = retomadaTemplate(lead, { calculadora });
+    const texto = comUtm(retomadaTemplate(lead, { calculadora }), lead.username);
     const motivo = `retomada: lead respondeu há ${Math.round(idadeLead)} d, nossa última há ${Math.round(idadeNossa)} d`;
     if (simular) { resumo.previa.push({ username: lead.username, motivo, texto }); continue; }
     const status = Number(cfg.retomada_auto) === 1 && cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
@@ -1038,6 +1054,7 @@ async function monitorar() {
         if (esc && esc.escalar) acionarIsaac(leadCompleto, th.mensagens, esc);
       } catch (e) { registrar('aviso', 'monitorar', `Não consegui avaliar se @${lead.username} quer falar com o Isaac: ${e.message}`); }
       const resp = await gerarResposta(leadCompleto, th.mensagens);
+      resp.texto = comUtm(resp.texto, leadCompleto.username);
       const status = !resp.revisar && cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
       const motivo = `${resp.revisar ? 'Supervisor reprovou 2x, revisar antes de enviar · ' : ''}Lead disse: "${ultima.texto.slice(0, 200)}"`;
       db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
@@ -1374,6 +1391,6 @@ function status() {
 }
 
 module.exports = {
-  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, retomadaTemplate, gerarResposta, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
+  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, retomadaTemplate, gerarResposta, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
   registrar, logRecente, abordagemTemplate, followupTemplate, qualificar, garantirNavegador, CATALOGO_REELS,
 };
