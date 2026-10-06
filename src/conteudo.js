@@ -49,19 +49,23 @@ function respostaPadrao(textoRecebido, lead) {
   const t = String(textoRecebido || '').toLowerCase();
   const nome = lead && lead.nome ? lead.nome.split(' ')[0] : '';
   const oi = nome ? `Oi, ${nome}!` : 'Oi!';
+  // Reescrito em 05/10/2026: o texto antigo inventava preço ("plano a partir do tamanho da operação") e
+  // oferecia chamada, "acompanho o cadastro" e "te guio", que dependem do tempo do Isaac (ele não tem).
+  // Agora só fatos do produto, o preço publicado, os links certos e a conta no Direct como próximo passo.
+  const conta = 'me passa os números de uma peça que você já vende (peso em gramas, horas de impressão e quanto cobra) que eu faço a conta aqui e te devolvo o custo real, com purga, energia, desgaste e falhas.';
   if (/pre[çc]o|valor|quanto custa|plano|mensalidade/.test(t)) {
-    return `${oi} Tem plano a partir do tamanho da sua operação (quantidade de impressoras e pedidos). O melhor é começar pelo teste grátis em ${LINK}: você cadastra as máquinas, lança 2 ou 3 pedidos reais e vê o custo por peça na prática. Quer que eu te ajude a configurar numa chamada rápida de 15 minutos?`;
+    return `${oi} É R$ 45 por mês, sem fidelidade, e antes disso você tem 14 dias grátis, acesso completo, sem cartão. Está tudo em https://wilprintflow.com.br: cadastrando uma impressora, o custo real de um pedido seu sai já no primeiro dia.`;
   }
   if (/link|site|onde|como (eu )?(testo|come[çc]o|cadastro)/.test(t)) {
-    return `${oi} O teste grátis está em ${LINK}. Leva uns 10 minutos pra cadastrar as impressoras e o primeiro pedido. Se travar em algo, me chama aqui que eu te guio.`;
+    return `${oi} O cadastro é por aqui: https://wilprintflowapp.online/auth (14 dias grátis, acesso completo, sem cartão). O próprio sistema te guia para cadastrar a impressora e o primeiro pedido, e o custo real da peça sai na hora.`;
   }
-  if (/planilha|excel|caderno|whatsapp/.test(t)) {
-    return `${oi} É exatamente essa transição que o WilPrintFlow resolve: os pedidos saem do WhatsApp e da planilha e entram numa fila com prazo, custo e margem. Quantas impressoras você tem rodando hoje? Assim te digo o melhor jeito de começar.`;
+  if (/planilha|excel|caderno|m[ée]todo|calcul|margem/.test(t)) {
+    return `${oi} Boa, ter um método já te coloca à frente da maioria. Pra tirar a prova, ${conta}`;
   }
   if (/obrigad|valeu|show|legal|top/.test(t)) {
-    return `${oi} Eu que agradeço. Se quiser, te libero o teste grátis em ${LINK} e acompanho o cadastro das primeiras peças. Quantas impressoras você tem hoje?`;
+    return `${oi} Eu que agradeço! Se um dia quiser tirar a prova do seu preço, me manda o peso, as horas de impressão e quanto você cobra numa peça que eu faço a conta aqui.`;
   }
-  return `${oi} Obrigado por responder! Pra eu te orientar direito: quantas impressoras você tem rodando e como você controla os pedidos hoje (WhatsApp, planilha, caderno)? Com isso te mostro em 2 minutos como o WilPrintFlow encaixaria na sua operação. Teste grátis em ${LINK}.`;
+  return `${oi} Obrigado por responder! Pra te mostrar na prática, ${conta}`;
 }
 
 module.exports = { TEMPLATES, sugerirLegenda, respostaPadrao, LINK, IDENTIDADE };

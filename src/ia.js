@@ -150,8 +150,11 @@ PREÇO (liberado pelo Isaac em 18/09/2026; é o que está publicado em wilprintf
 - Este é o ÚNICO preço que existe. Não invente desconto, plano anual, preço por impressora ou por usuário, cupom nem condição especial: pedido de negociação é com o Isaac.
 - O plano com agente de IA está em desenvolvimento e NÃO tem preço nem data; se perguntarem, diga que está em planejamento.
 
-LINKS (regra do Isaac, 18/09/2026; calculadora como primeiro passo desde 20/09/2026) — use exatamente estes, nunca outro:
-- PRIMEIRO PASSO PADRÃO → https://wilprintflowapp.online/calculadora (calculadora pública de custo real: a pessoa põe peso, horas de impressão e tarifa de energia e vê "custo só do filamento" contra "custo real", com purga, energia, hora-máquina e falhas; leva 30 segundos, NÃO pede cadastro nem e-mail). Use quando o lead contar como calcula o preço hoje, disser que já tem um método/planilha, ou perguntar como funciona. Convide a testar com UMA PEÇA DELE ("põe o peso e as horas daquela peça e vê a diferença"). Motivo: as respostas reais mostram que todo lead acha que já tem método ("cálculo básico com margem imaginando englobar tudo", "a gente tem planilha"); pedir cadastro a quem ainda não viu o problema não converte, e a calculadora mostra o erro dele em reais.
+CONTA NO DIRECT (primeiro passo desde 05/10/2026): de 21 leads que receberam o link da calculadora, nenhum virou teste. Quando o lead contar como calcula o preço hoje ou disser que já tem método/planilha/margem, NÃO mande link: peça os números de UMA peça que ele já vende — peso em gramas, horas de impressão e quanto ele cobra — e diga que você faz a conta aqui e devolve o custo real. Pedido curto, uma frase, sem tom de formulário; esse pedido é a ÚNICA pergunta da mensagem (não junte outra pergunta, nem "me corrige se eu errei"). Quando ele mandar os números, o sistema faz a conta (você só escreve em volta) e o próximo passo é o teste grátis.
+
+LINKS (regra do Isaac, 18/09/2026) — use exatamente estes, nunca outro:
+- CALCULADORA → https://wilprintflowapp.online/calculadora (calculadora pública de custo real: a pessoa põe peso, horas de impressão e tarifa de energia e vê "custo só do filamento" contra "custo real", com purga, energia, hora-máquina e falhas; leva 30 segundos, NÃO pede cadastro nem e-mail). Use quando o lead preferir fazer a conta sozinho, quiser calcular várias peças ou já tiver recebido as contas daqui no Direct. O padrão para quem diz que já tem método é a CONTA NO DIRECT acima, sem link.
+- Depois que o lead recebeu a conta de uma peça dele → https://wilprintflowapp.online/auth ("no sistema essa conta sai sozinha em cada pedido"), com os 14 dias grátis.
 - Lead perguntou o PREÇO ou quer ver o produto por inteiro (telas, planos) → responda o preço na própria mensagem, conforme a seção PREÇO, e mande https://wilprintflow.com.br (o site explica o produto e tem o botão do teste).
 - Lead disse que QUER TESTAR / pediu o acesso ou o cadastro → https://wilprintflowapp.online/auth (cadastro direto; desde 18/09/2026 a prévia do link mostra a arte do WilPrintFlow, não mais a do Lovable).
 - Um link por mensagem. Sempre junto da frase "14 dias grátis, acesso completo, sem cartão" (pode variar a forma, não o conteúdo).
@@ -215,7 +218,7 @@ const ESQUEMA_SUPERVISAO = {
 async function supervisionar({ tipo, texto, lead, contexto = '', historico = [], variante = 'A' }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const criterios = tipo === 'resposta'
-    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa dar um próximo passo com UM dos três links permitidos: https://wilprintflowapp.online/calculadora (padrão da primeira réplica: 30 segundos, sem cadastro, com uma peça do lead), https://wilprintflow.com.br (quem pergunta preço ou quer ver o produto) ou https://wilprintflowapp.online/auth (quem diz que quer testar); com site ou cadastro, citar os 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br, e REPROVE réplica que descreve o sistema inteiro em vez de propor o passo pequeno; afirma só o que está nos fatos do produto (R$ 45 por mês e 14 dias grátis sem cartão SÃO fatos permitidos; REPROVE qualquer outro preço, desconto ou condição, e REPROVE preço citado sem o lead ter perguntado ou demonstrado interesse em contratar); sem inventar prazo, integração ou recurso; curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (teste grátis / chamada de 15 min); português natural.`
+    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se o lead contou como calcula o preço ou disse que já tem método, o próximo passo CERTO é pedir os números de UMA peça dele (peso, horas e quanto cobra) para fazer a conta ali no Direct, SEM link — APROVE isso, e REPROVE réplica que manda link da calculadora para esse lead em vez de pedir os números; se o lead mandou peso e horas de uma peça, a réplica traz a conta que o SISTEMA fez em código com a fórmula da calculadora (o que ele não informou, como tarifa ou preço do filamento, entra com valor padrão estimado): esses valores em R$ são conferidos em código antes do envio, então NÃO reprove por citar o custo real, o preço que ele cobra, o lucro/prejuízo ou por faltar parâmetro — avalie só tom, clareza e próximo passo (/auth com os 14 dias); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa dar um próximo passo com UM dos três links permitidos: https://wilprintflowapp.online/auth (quem recebeu a conta de uma peça ou diz que quer testar), https://wilprintflow.com.br (quem pergunta preço ou quer ver o produto) ou https://wilprintflowapp.online/calculadora (quem prefere calcular sozinho); com site ou cadastro, citar os 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br, e REPROVE réplica que descreve o sistema inteiro em vez de propor o passo pequeno; afirma só o que está nos fatos do produto (R$ 45 por mês e 14 dias grátis sem cartão SÃO fatos permitidos; REPROVE qualquer outro preço, desconto ou condição, e REPROVE preço citado sem o lead ter perguntado ou demonstrado interesse em contratar); sem inventar prazo, integração ou recurso; curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (números de uma peça / teste grátis; nunca ofereça chamada ou atendimento do Isaac por iniciativa própria); português natural.`
     : `Critérios para ABORDAGEM (primeira DM): ${regrasDm(variante)}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
   const resp = await obterCliente().messages.create({
     model: config.ia.modeloLeve,
@@ -257,9 +260,9 @@ const ESQUEMA_PECA = {
   properties: {
     peso_g: { type: 'string' }, horas: { type: 'string' }, preco_kg: { type: 'string' },
     watts: { type: 'string' }, tarifa_kwh: { type: 'string' }, custo_hora_maquina: { type: 'string' },
-    purga_pct: { type: 'string' }, falha_pct: { type: 'string' }, margem_pct: { type: 'string' },
+    purga_pct: { type: 'string' }, falha_pct: { type: 'string' }, margem_pct: { type: 'string' }, preco_cobrado: { type: 'string' },
   },
-  required: ['peso_g', 'horas', 'preco_kg', 'watts', 'tarifa_kwh', 'custo_hora_maquina', 'purga_pct', 'falha_pct', 'margem_pct'],
+  required: ['peso_g', 'horas', 'preco_kg', 'watts', 'tarifa_kwh', 'custo_hora_maquina', 'purga_pct', 'falha_pct', 'margem_pct', 'preco_cobrado'],
   additionalProperties: false,
 };
 
@@ -270,7 +273,7 @@ async function extrairDadosPeca(mensagens) {
   const conversa = (mensagens || []).slice(-8).map((m) => `${m.minha ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n');
   const bruto = await gerarJson({
     system: `${SISTEMA}\n\nVocê só EXTRAI números que o lead escreveu sobre UMA peça de impressão 3D. Nunca calcule preço, nunca estime o que ele não disse. O que o lead não disse volta como string vazia.\nTEMPO: sempre em horas decimais, convertendo o que ele escreveu — "45 minutos" vira "0.75", "1h30" vira "1.5", "2 horas e meia" vira "2.5", "um dia" vira "24". Esta é a única conversão permitida.\nPESO: sempre em gramas — "0,5 kg" da peça vira "500". Cuidado: "meio quilo de filamento" é o rolo, não a peça; na dúvida, deixe vazio.`,
-    prompt: `CONVERSA:\n${conversa}\n\nExtraia, apenas se o LEAD tiver dito: peso da peça em gramas (peso_g), tempo de impressão em horas (horas), preço do filamento por quilo (preco_kg), potência da impressora em watts (watts), tarifa de energia por kWh (tarifa_kwh), custo por hora de máquina (custo_hora_maquina), purga em % (purga_pct), taxa de falha em % (falha_pct) e margem de lucro em % (margem_pct). Responda no formato pedido.`,
+    prompt: `CONVERSA:\n${conversa}\n\nExtraia, apenas se o LEAD tiver dito: peso da peça em gramas (peso_g), tempo de impressão em horas (horas), preço do filamento por quilo (preco_kg), potência da impressora em watts (watts), tarifa de energia por kWh (tarifa_kwh), custo por hora de máquina (custo_hora_maquina), purga em % (purga_pct), taxa de falha em % (falha_pct), margem de lucro em % (margem_pct) e o preço que ele COBRA do cliente por essa peça, em reais (preco_cobrado; não confunda com o preço do filamento). Responda no formato pedido.`,
     schema: ESQUEMA_PECA, maxTokens: 1024,
   });
   const limpo = {};
@@ -281,7 +284,12 @@ async function extrairDadosPeca(mensagens) {
 // Mensagem de segurança, escrita por código: usada quando a IA insiste em números que não são os nossos.
 function mensagemCalculoSegura(r, nome) {
   const ola = nome ? `${String(nome).split(' ')[0]}, ` : '';
-  return `${ola}fiz a conta aqui com os seus números: só o filamento dá ${calcMod.brl(r.filamento)}, mas o custo real da peça é ${calcMod.brl(r.real)} — ${r.diff_pct}% a mais, contando purga, energia, desgaste da máquina e as falhas. Com ${r.entradas.margem_pct}% de margem, o preço de venda fica ${calcMod.brl(r.venda)}. Quer testar com outra peça sua? É de graça e sem cadastro: https://wilprintflowapp.online/calculadora`;
+  const fim = 'No sistema essa conta sai sozinha em cada pedido: 14 dias grátis, acesso completo, sem cartão: https://wilprintflowapp.online/auth';
+  if (r.cobrado) {
+    const saldo = r.lucro >= 0 ? `sobra ${calcMod.brl(r.lucro)} de lucro real por peça` : `fica um prejuízo de ${calcMod.brl(Math.abs(r.lucro))} por peça`;
+    return `${ola}fiz a conta aqui com os seus números: o custo real da peça é ${calcMod.brl(r.real)}, contando filamento, purga, energia, desgaste da máquina e as falhas. Cobrando ${calcMod.brl(r.cobrado)}, ${saldo}. ${fim}`;
+  }
+  return `${ola}fiz a conta aqui com os seus números: só o filamento dá ${calcMod.brl(r.filamento)}, mas o custo real da peça é ${calcMod.brl(r.real)} — ${r.diff_pct}% a mais, contando purga, energia, desgaste da máquina e as falhas. Com ${r.entradas.margem_pct}% de margem, o preço de venda fica ${calcMod.brl(r.venda)}. ${fim}`;
 }
 
 async function responderConversa(conversa, mensagens, lead) {
@@ -299,7 +307,7 @@ async function responderConversa(conversa, mensagens, lead) {
     const dados = await extrairDadosPeca(mensagens);
     if (calcMod.temDadosMinimos(dados)) {
       calc = calcMod.calcular(dados);
-      blocoCalc = `\n\nENTREGA DE VALOR: o lead deu os dados de uma peça dele. Entregue o número NESTA mensagem, antes de qualquer link: é isso que mostra o valor do sistema. Depois ofereça a calculadora para ele testar outra peça.\n${calcMod.blocoParaIA(calc)}`;
+      blocoCalc = `\n\nENTREGA DE VALOR: o lead deu os dados de uma peça dele. Entregue o número NESTA mensagem, antes de qualquer link: é isso que mostra o valor do sistema. Depois convide para o teste grátis com https://wilprintflowapp.online/auth ("no sistema essa conta sai sozinha em cada pedido"), com "14 dias grátis, acesso completo, sem cartão".\n${calcMod.blocoParaIA(calc)}`;
     }
   } catch (e) { calc = null; blocoCalc = ''; }
   const resp = await obterCliente().messages.create({
@@ -313,9 +321,9 @@ async function responderConversa(conversa, mensagens, lead) {
         // Regra do Isaac (18/09/2026): lead que pergunta quer resposta, não outra pergunta. @solid.vic3d perguntou "como funciona?" e a réplica desviou.
         + 'ORDEM OBRIGATÓRIA: (1) responda PRIMEIRO, de forma concreta, ao que o lead perguntou ou afirmou na última mensagem. Se perguntou "como funciona?", explique em uma ou duas frases o que o sistema faz, só com os fatos do produto. '
         + '(2) Só depois ligue isso à dor dele (custo real, hora-máquina, refugo, fila de pedidos). '
-        + '(3) Dê o PRÓXIMO PASSO MENOR POSSÍVEL, com o link certo da seção LINKS: na primeira réplica, quase sempre a CALCULADORA (30 segundos, sem cadastro, com uma peça dele) em vez de pedir cadastro; o cadastro direto só para quem disser que quer testar; o site para quem perguntar preço ou quiser ver o produto. Quando o link for o do cadastro ou o do site, cite "14 dias grátis, acesso completo, sem cartão". Não descreva o sistema inteiro: uma frase sobre o que ele resolve basta. '
+        + '(3) Dê o PRÓXIMO PASSO MENOR POSSÍVEL: se ele disse como calcula hoje ou que já tem método, peça os números de UMA peça que ele vende (peso, horas de impressão e quanto cobra) para você fazer a conta aqui, SEM link (seção CONTA NO DIRECT); depois que ele recebeu a conta, o cadastro (/auth); o cadastro direto também para quem disser que quer testar; o site para quem perguntar preço ou quiser ver o produto; a calculadora só para quem preferir calcular sozinho. Quando o link for o do cadastro ou o do site, cite "14 dias grátis, acesso completo, sem cartão". Não descreva o sistema inteiro: uma frase sobre o que ele resolve basta. '
         + '(5) Se o lead pedir para falar com uma pessoa, pedir ligação, telefone, WhatsApp ou reunião, ou disser que quer fechar/negociar: diga que o Isaac, fundador do WilPrintFlow, vai falar com ele pessoalmente aqui no Direct em breve e pergunte o melhor horário. Nunca informe telefone, e-mail ou WhatsApp, e não marque horário por conta própria. '
-        + '(4) Termine com UMA pergunta aberta sobre a operação dele. Se ele perguntar quanto custa, responda direto com o preço da seção PREÇO (R$ 45 por mês, 14 dias grátis sem cartão) antes de qualquer outra coisa. Nunca invente outro preço, desconto, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
+        + '(4) Termine com UMA pergunta aberta sobre a operação dele — se a mensagem pede os números de uma peça, ESSE pedido é a pergunta final; não acrescente outra. Se ele perguntar quanto custa, responda direto com o preço da seção PREÇO (R$ 45 por mês, 14 dias grátis sem cartão) antes de qualquer outra coisa. Nunca invente outro preço, desconto, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
         + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`
         + blocoCalc,
     }],

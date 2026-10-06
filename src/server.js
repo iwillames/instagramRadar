@@ -858,6 +858,16 @@ rota('POST', '/api/agente/executar', async ({ body }) => {
     if (ciclo === 'comentarios') return { ok: true, resultado: await agente.responderComentariosProprios({ limite: Number(body.limite) || 3 }) };
     if (ciclo === 'followup') return { ok: true, resultado: await agente.followUps({ limite: Number(body.limite) || 5 }) };
     // simular=true só mostra quem receberia; ignorarDia=true permite o dry-run fora de qui/sáb (nasce PENDENTE do mesmo jeito)
+    // Dry-run de réplica: redator + supervisor sobre a conversa real do lead, com uma mensagem do lead
+    // opcional acrescentada no fim (cenário de teste). Não grava envio e não toca no navegador.
+    if (ciclo === 'simular_replica') {
+      const lead = leads.obterLead(Number(body.lead_id));
+      if (!lead) throw new ErroHttp(404, 'Lead não encontrado');
+      const historico = db.prepare('SELECT m.minha, m.texto FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id)
+        .map((m) => ({ lado: m.minha ? 'nos' : 'lead', texto: m.texto }));
+      if (body.mensagem) historico.push({ lado: 'lead', texto: String(body.mensagem) });
+      return { ok: true, resultado: { username: lead.username, ...(await agente.gerarResposta(lead, historico)) } };
+    }
     if (ciclo === 'retomada') return { ok: true, resultado: await agente.retomadas({ limite: Number(body.limite) || 2, simular: Boolean(body.simular), ignorarDia: Boolean(body.ignorarDia) }) };
     if (ciclo === 'seguir') return { ok: true, resultado: await agente.seguirContatados({ limite: Number(body.limite) || 1 }) };
     throw new ErroHttp(400, 'Ciclo inválido: use abrir, prospectar, monitorar ou enviar');

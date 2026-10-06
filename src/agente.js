@@ -42,8 +42,9 @@ const PADROES = {
   video_diario: 0, video_diario_hora: '18:30', video_diario_publicar: '19:30', video_diario_modelo: 'kling3_0_10s',
   // Linha "Negócio de impressão 3D" para o TikTok: ter/qui 12:30 e sáb 11:00, com aprovação no Telegram (18/09/2026)
   tiktok_negocio: 0,
-  // Teste A/B de abertura das DMs (1 = metade dos leads recebe a variante B "pergunta primeiro")
-  teste_ab: 1,
+  // Teste A/B de abertura das DMs (1 = metade dos leads recebe a variante B "pergunta primeiro").
+  // Encerrado em 05/10/2026: B 23,8% (15/63) × A 16,4% (11/67). Sem teste, todo lead recebe `abertura`.
+  teste_ab: 0, abertura: 'B',
   // Aquecimento antes da DM (20/09/2026): dos 30 leads que nunca seguimos, 0 responderam; dos 47 seguidos, 2.
   // DM de desconhecido cai em "Solicitações de mensagem". A abordagem só sai depois que o lead foi seguido ou teve um post curtido há
   // pelo menos `aquecer_horas`; se o aquecimento não acontecer em `aquecer_espera_max_h`, a DM sai assim mesmo (nunca trava a fila).
@@ -103,7 +104,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['retomada', 'retomada_auto', 'aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
+const CHAVES_RASTREADAS = ['teste_ab', 'abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -299,7 +300,8 @@ function followupTemplate(lead) {
 const MAX_RODADAS_SUPERVISAO = 2;
 async function gerarAbordagem(lead, post) {
   // Teste A/B: metade dos leads para cada abertura, fixo por lead (id par = A, ímpar = B)
-  const variante = Number(obterCfg().teste_ab) === 1 && Number(lead.id) % 2 === 1 ? 'B' : 'A';
+  const cfgAb = obterCfg();
+  const variante = Number(cfgAb.teste_ab) === 1 ? (Number(lead.id) % 2 === 1 ? 'B' : 'A') : (cfgAb.abertura === 'A' ? 'A' : 'B');
   const seg = segmentoDe(`${lead.biografia || ''} ${limpar(post && post.legenda)}`);
   const reel = reelParaSegmento(seg);
   if (iaMod.disponivel()) {
@@ -364,7 +366,10 @@ async function gerarResposta(lead, historico) {
         const texto2 = await iaMod.responderConversa(conversa, [...msgs, { minha: 1, texto: `[instrução interna, não enviar: reescreva a resposta corrigindo: ${av.sugestao || av.motivo}. Versão reprovada: "${texto}"]` }], lead);
         const av2 = await iaMod.supervisionar({ tipo: 'resposta', texto: texto2, lead, historico });
         if (av2.aprovado) return { texto: texto2, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
-        registrar('aviso', 'monitorar', `Réplica a @${lead.username} reprovada 2x; caindo para o template (revisar na fila).`);
+        registrar('aviso', 'monitorar', `Réplica a @${lead.username} reprovada 2x; caindo para o template, PENDENTE para o Isaac revisar (não sai sozinha).`);
+        // 05/10/2026: no autônomo o template saía APROVADO apesar do "revisar na fila" do log (@labjl3d recebeu
+        // resposta numa conversa que o supervisor já tinha dado como encerrada). Reprovada 2x = decisão humana.
+        return { texto: conteudo.respostaPadrao(ultima ? ultima.texto : '', lead), gerado_por: 'template', revisar: true };
       } catch (e) { registrar('aviso', 'monitorar', `Supervisor de réplica falhou: ${e.message}; aceitando o texto.`); return { texto, gerado_por: 'ia', supervisao: 'indisponível' }; }
     }
   }
@@ -557,7 +562,7 @@ function retomadaTemplate(lead, { calculadora = false } = {}) {
   let nome = saudacao(lead).replace(/^Oi, |^Fala, /, '').replace(/!$/, '');
   if (nome.startsWith('@') || nome.replace(/[^\p{L}]/gu, '').length < 3) nome = ''; // "@user.pf," ou "L," soam como robô
   const abre = calculadora ? 'chegou a testar uma peça sua na calculadora que te mandei?' : 'conseguiu dar uma olhada no WilPrintFlow?';
-  const texto = `${nome ? `${nome}, passando` : 'Passando'} rapidinho: ${abre} O jeito mais rápido de tirar a prova é pegar uma peça que você já vende e ver se o preço bate com a sua conta. Se ficou alguma dúvida, me fala aqui que eu te ajudo. E se quiser rodar seus pedidos de verdade no sistema, são 14 dias grátis, acesso completo, sem cartão: https://wilprintflowapp.online/auth — Isaac`;
+  const texto = `${nome ? `${nome}, passando` : 'Passando'} rapidinho: ${abre} O jeito mais rápido de tirar a prova é pegar uma peça que você já vende e ver se o preço bate com a sua conta. Se preferir, me manda aqui o peso, as horas de impressão e quanto você cobra nela que eu faço a conta e te devolvo o custo real. E se quiser rodar seus pedidos de verdade no sistema, são 14 dias grátis, acesso completo, sem cartão: https://wilprintflowapp.online/auth — Isaac`;
   return texto.replace(/\s+/g, ' ').trim();
 }
 
@@ -1033,11 +1038,12 @@ async function monitorar() {
         if (esc && esc.escalar) acionarIsaac(leadCompleto, th.mensagens, esc);
       } catch (e) { registrar('aviso', 'monitorar', `Não consegui avaliar se @${lead.username} quer falar com o Isaac: ${e.message}`); }
       const resp = await gerarResposta(leadCompleto, th.mensagens);
-      const status = cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
+      const status = !resp.revisar && cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
+      const motivo = `${resp.revisar ? 'Supervisor reprovou 2x, revisar antes de enviar · ' : ''}Lead disse: "${ultima.texto.slice(0, 200)}"`;
       db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
-        .run(lead.id, lead.username, 'resposta', resp.texto, `Lead disse: "${ultima.texto.slice(0, 200)}"`, status, resp.gerado_por, agora());
+        .run(lead.id, lead.username, 'resposta', resp.texto, motivo, status, resp.gerado_por, agora());
       resumo.replicas++;
-      registrar('info', 'monitorar', `Réplica para @${lead.username} ${status} (${resp.gerado_por})`);
+      registrar('info', 'monitorar', `Réplica para @${lead.username} ${status} (${resp.gerado_por}${resp.revisar ? ', reprovada 2x: aguarda o Isaac' : ''})`);
     }
     definirConfig('agente_ultimo_monitorar', agora());
     return resumo;
@@ -1368,6 +1374,6 @@ function status() {
 }
 
 module.exports = {
-  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, retomadaTemplate, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
+  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, retomadaTemplate, gerarResposta, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
   registrar, logRecente, abordagemTemplate, followupTemplate, qualificar, garantirNavegador, CATALOGO_REELS,
 };

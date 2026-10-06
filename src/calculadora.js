@@ -32,11 +32,20 @@ function calcular(entradas) {
   const diff_pct = filamento > 0 ? ((real - filamento) / filamento) * 100 : 0;
   const venda = real * (1 + Number(e.margem_pct) / 100);
   const estimados = Object.keys(PADROES).filter((k) => entradas[k] === undefined || entradas[k] === null || entradas[k] === '');
-  return {
+  const r = {
     filamento: arred(filamento), purga: arred(purga), energia: arred(energia), maquina: arred(maquina),
     falha: arred(falha), real: arred(real), venda: arred(venda), diff_pct: Math.round(diff_pct),
     entradas: e, estimados,
   };
+  // Fora da fórmula da página: comparação com o preço que o LEAD disse que cobra (05/10/2026).
+  // "Você cobra R$ 30 e a peça custa R$ 22" mostra o erro dele em reais, que é o que vende o sistema.
+  const cobrado = Number(entradas.preco_cobrado) || 0;
+  if (cobrado > 0) {
+    r.cobrado = arred(cobrado);
+    r.lucro = arred(cobrado - r.real);
+    r.margem_real_pct = r.real > 0 ? Math.round(((cobrado - r.real) / r.real) * 100) : 0;
+  }
+  return r;
 }
 
 const brl = (v) => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
@@ -65,6 +74,7 @@ const PRECO_SISTEMA = 45;
 const LIMITE_CALCULOS = 2;
 function conferir(texto, r) {
   const permitidos = [r.filamento, r.purga, r.energia, r.maquina, r.falha, r.real, r.venda, PRECO_SISTEMA];
+  if (r.cobrado) permitidos.push(r.cobrado, Math.abs(r.lucro));
   const divergentes = [];
   for (const m of String(texto).matchAll(/R\$\s?([\d.,]+)/g)) {
     const v = numero(m[1]);
@@ -84,9 +94,17 @@ Peça: ${r.entradas.peso_g} g, ${r.entradas.horas} h de impressão, filamento a 
 Só filamento (o que a maioria cobra): ${brl(r.filamento)}
 Custo real: ${brl(r.real)} — filamento ${brl(r.filamento)} + purga ${brl(r.purga)} + energia ${brl(r.energia)} + máquina ${brl(r.maquina)} + falhas ${brl(r.falha)}
 Diferença: ${r.diff_pct}% a mais que só o filamento
-Preço de venda com ${r.entradas.margem_pct}% de margem: ${brl(r.venda)}${est}
+Preço de venda com ${r.entradas.margem_pct}% de margem: ${brl(r.venda)}${est}${blocoCobrado(r)}
 OBRIGATÓRIO: a mensagem PRECISA conter o custo real escrito exatamente assim: ${brl(r.real)}. É esse número que mostra o valor do sistema; sem ele a mensagem não serve, mesmo que a peça seja barata.
-Use no máximo TRÊS desses números na mensagem (o custo real, a diferença em % e o preço de venda). Não liste a conta inteira.`;
+${r.cobrado
+    ? `Use no máximo TRÊS números na mensagem: o preço que ele cobra (${brl(r.cobrado)}), o custo real e o ${r.lucro >= 0 ? 'lucro real' : 'prejuízo'} por peça. Não liste a conta inteira.`
+    : 'Use no máximo TRÊS desses números na mensagem (o custo real, a diferença em % e o preço de venda). Não liste a conta inteira.'}`;
+}
+
+function blocoCobrado(r) {
+  if (!r.cobrado) return '';
+  if (r.lucro < 0) return `\nO LEAD COBRA ${brl(r.cobrado)} pela peça: está tendo PREJUÍZO de ${brl(Math.abs(r.lucro))} por peça (o custo real é maior que o preço). Diga isso com cuidado, sem drama.`;
+  return `\nO LEAD COBRA ${brl(r.cobrado)} pela peça: o lucro real é ${brl(r.lucro)} por peça (margem real de ${r.margem_real_pct}% sobre o custo real${r.margem_real_pct < r.entradas.margem_pct ? `, menor que os ${r.entradas.margem_pct}% de referência` : ''}).`;
 }
 
 module.exports = { PADROES, LIMITE_CALCULOS, calcular, brl, numero, conferir, blocoParaIA, temDadosMinimos, PRECO_SISTEMA };
