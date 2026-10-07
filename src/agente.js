@@ -28,7 +28,11 @@ const PADROES = {
   modo: 'copiloto', max_dia: 8, intervalo_min: 12, janela: '09:00-21:00',
   // Teto próprio das réplicas: elas não disputam vaga com o alcance a frio (ver enviarPendentes).
   resposta_max_dia: 12,
-  prospectar_cada_min: 180, monitorar_cada_min: 20, max_fila: 10, responder_auto: 0,
+  prospectar_cada_min: 180, prospectar_lote: 5, monitorar_cada_min: 20, max_fila: 10, responder_auto: 0,
+  // Escada do teto a frio (07/10/2026, pedido do Isaac: chegar a 50/dia): uma vez por dia, se ontem não houve sinal de
+  // bloqueio e o teto foi quase todo usado (≥ 80%), max_dia sobe `escada_passo` até `escada_alvo`. Sinal de bloqueio
+  // em DM, follow ou curtida → max_dia volta um degrau e a escada congela (alvo = teto atual) até o Isaac religar. 0 = desligada.
+  escada_alvo: 0, escada_passo: 5,
   dias_post: 14, conta: '', visivel: 1, followup_dias: 3,
   seguir: 1, seguir_max_dia: 10, seguir_cada_min: 15,
   // Aquecimento: curtir e comentar posts recentes de makers (leads) — ritmo humano, tetos baixos para conta pequena
@@ -104,7 +108,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['teste_ab', 'abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta'];
+const CHAVES_RASTREADAS = ['teste_ab', 'abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -161,6 +165,37 @@ function enviadosHoje(tipos = null) {
 // abordando desconhecido, não para deixar conversa viva sem resposta.
 // A retomada entra no teto a frio: é mensagem que o lead não pediu, mesmo já tendo conversado.
 const enviadosFrioHoje = () => enviadosHoje(['abordagem', 'followup', 'retomada']);
+
+// Escada do teto a frio (ver PADROES.escada_*)
+function enviadosFrioOntem() {
+  const fim = new Date(`${hojeLocal()}T00:00:00`);
+  const ini = new Date(fim.getTime() - 86400000);
+  return db.prepare("SELECT COUNT(*) AS n FROM envios WHERE status='ENVIADO' AND enviado_em >= ? AND enviado_em < ? AND tipo IN ('abordagem','followup','retomada')")
+    .get(ini.toISOString(), fim.toISOString()).n;
+}
+function subirEscada() {
+  const cfg = obterCfg();
+  const hoje = hojeLocal();
+  if (!(cfg.escada_alvo > 0) || obterConfig('agente_escada_dia') === hoje) return;
+  definirConfig('agente_escada_dia', hoje);
+  if (cfg.max_dia >= cfg.escada_alvo) return;
+  const bloqueio = obterConfig('agente_escada_bloqueio') || '';
+  const ontem = enviadosFrioOntem();
+  if (bloqueio && Date.now() - Date.parse(bloqueio) < 36 * 3600000) { registrar('aviso', 'escada', `Teto a frio mantido em ${cfg.max_dia}: houve sinal de bloqueio em ${bloqueio.slice(0, 16)}`); return; }
+  // Só sobe o degrau que foi de fato testado: teto que sobrou ontem não prova que a conta aguenta mais
+  if (ontem < cfg.max_dia * 0.8) { registrar('info', 'escada', `Teto a frio mantido em ${cfg.max_dia}: ontem saíram ${ontem} (precisa de ${Math.ceil(cfg.max_dia * 0.8)} para subir)`); return; }
+  const novo = Math.min(cfg.escada_alvo, cfg.max_dia + (cfg.escada_passo || 5));
+  salvarCfg({ max_dia: novo }, 'escada');
+  registrar('info', 'escada', `Teto a frio subiu ${cfg.max_dia}→${novo} (ontem ${ontem} enviados, sem bloqueio; alvo ${cfg.escada_alvo})`);
+}
+function bloqueioNaEscada(origem, msg) {
+  definirConfig('agente_escada_bloqueio', new Date().toISOString());
+  const cfg = obterCfg();
+  if (!(cfg.escada_alvo > 0)) return;
+  const novo = Math.max(8, cfg.max_dia - (cfg.escada_passo || 5));
+  salvarCfg({ max_dia: novo, escada_alvo: novo }, 'escada');
+  registrar('erro', 'escada', `Sinal de bloqueio do Instagram (${origem}): teto a frio voltou para ${novo} e a escada parou. Revise a conta antes de subir de novo. (${String(msg).slice(0, 160)})`);
+}
 function retomadaLiberada(cfg) {
   const dias = String(cfg.retomada_dias_semana || '').split(',').map(Number);
   return dias.includes(new Date().getDay()) && dentroDaJanela(cfg.retomada_janela);
@@ -862,7 +897,10 @@ async function enviarPendentes() {
   if (ultimo && Date.now() - Date.parse(ultimo) < intervalo * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
   ocupado = 'enviar';
   try { await enviarUm(proximo); return { enviado: proximo.id, username: proximo.username }; }
-  catch (e) { return { erro: e.message, envio: proximo.id }; }
+  catch (e) {
+    if (sinalDeBloqueio(e.message)) bloqueioNaEscada('DM', e.message);
+    return { erro: e.message, envio: proximo.id };
+  }
   finally { ocupado = null; }
 }
 
@@ -926,7 +964,7 @@ async function seguirUm(leadId) {
     db.prepare('UPDATE leads SET seguir_erro=?, atualizado_em=? WHERE id=?').run(String(e.message).slice(0, 200), agora(), lead.id);
     registrar('erro', 'seguir', `@${lead.username}: ${e.message}`);
     // Para tudo só com sinal real do Instagram (aviso de restrição ou verificação). "O botão não mudou" pode ser só lentidão da página.
-    if (/verificação|recaptcha|challenge|Tente novamente mais tarde|Try Again Later|restringimos/i.test(e.message)) definirConfig('agente_seguir', 0);
+    if (/verificação|recaptcha|challenge|Tente novamente mais tarde|Try Again Later|restringimos/i.test(e.message)) { definirConfig('agente_seguir', 0); bloqueioNaEscada('seguir', e.message); }
     throw e;
   }
 }
@@ -1195,7 +1233,7 @@ async function engajarUm() {
       } catch (e) {
         db.prepare('UPDATE leads SET seguir_erro=?, atualizado_em=? WHERE id=?').run(String(e.message).slice(0, 200), agora(), alvo.id);
         registrar('aviso', 'engajar', `@${alvo.username}: não consegui seguir junto do engajamento (${e.message})`);
-        if (sinalDeBloqueio(e.message) && !/botão não mudou/.test(e.message)) { definirConfig('agente_seguir', 0); registrar('erro', 'seguir', 'Seguir DESLIGADO: o Instagram mostrou sinal de restrição.'); }
+        if (sinalDeBloqueio(e.message) && !/botão não mudou/.test(e.message)) { definirConfig('agente_seguir', 0); registrar('erro', 'seguir', 'Seguir DESLIGADO: o Instagram mostrou sinal de restrição.'); bloqueioNaEscada('seguir', e.message); }
       }
     }
     registrar('info', 'engajar', `@${alvo.username}: ${resumo.curtiu ? 'curtiu' : 'curtida já existia ou pulada'}${resumo.comentou ? ', comentou' : ''}${resumo.seguiu ? ' e seguiu' : ''} (${alvo.permalink})`);
@@ -1219,7 +1257,7 @@ async function engajarUm() {
       return { username: alvo.username, curtiu: resumo.curtiu, comentou: false };
     }
     registrar('erro', 'engajar', `@${alvo.username}: ${e.message}`);
-    if (sinalDeBloqueio(e.message)) { definirConfig('agente_engajar', 0); registrar('erro', 'engajar', 'Engajamento DESLIGADO: o Instagram mostrou sinal de restrição. Revise a conta antes de religar.'); }
+    if (sinalDeBloqueio(e.message)) { definirConfig('agente_engajar', 0); registrar('erro', 'engajar', 'Engajamento DESLIGADO: o Instagram mostrou sinal de restrição. Revise a conta antes de religar.'); bloqueioNaEscada('engajar', e.message); }
     throw e;
   }
 }
@@ -1317,6 +1355,7 @@ function iniciar() {
   timer = setInterval(async () => {
     const cfg = obterCfg();
     alertarParado();
+    try { subirEscada(); } catch (e) { registrar('erro', 'escada', e.message); }
     if (cfg.modo === 'desligado' || ocupado) return;
     try {
       const r = await enviarPendentes();
@@ -1355,7 +1394,7 @@ function iniciar() {
       ultimaTentativa.prospectar = agoraMs;
       try { const f = await followUps({ limite: 3 }); if (f.criados) registrar('info', 'agendador', `Follow-ups com Reel: ${f.criados} de ${f.candidatos} candidatos`); }
       catch (e) { registrar('erro', 'agendador', `followup: ${e.message}`); }
-      try { const r = await prospectar({ limite: 5 }); registrar('info', 'agendador', `Prospecção: ${r.analisados} posts, ${r.novos_leads} leads novos, ${r.abordagens} abordagens, ${r.descartados} descartados`); }
+      try { const r = await prospectar({ limite: cfg.prospectar_lote || 5 }); registrar('info', 'agendador', `Prospecção: ${r.analisados} posts, ${r.novos_leads} leads novos, ${r.abordagens} abordagens, ${r.descartados} descartados`); }
       catch (e) { registrar('erro', 'agendador', `prospectar: ${e.message}`); }
     }
   }, 60000);
