@@ -88,6 +88,22 @@ node scripts/coletar.js completa
 
 Outros comandos: `conta`, `hashtags`, `interacoes`, `leads`, `ia`, `relatorio` e `demo`.
 
+## Agente de prospecção: horários e limites
+
+Os valores ficam na tabela `config` (chaves `agente_*`) e mudam pela tela **Agente** ou por `POST /api/agente/config`. Situação em 07/10/2026:
+
+| Item | Valor |
+|---|---|
+| Janela de atividade | 08:00–22:00, todos os dias |
+| DMs a frio por dia | começa em 25 e sobe 5 por dia até 50 (escada) |
+| Intervalo entre DMs | 12 min, variando de 0,7× a 1,5× |
+| Réplicas | teto próprio de 12/dia, 3 min entre elas |
+| Prospecção | a cada 90 min, até 10 leads por rodada; fila de até 40 |
+| Aquecimento | seguir até 30/dia, curtir até 60/dia, comentar até 8/dia |
+| Retomada | só qui e sáb, 09:00–12:00 |
+
+**Escada até 50 DMs/dia.** Uma vez por dia, o teto sobe 5 se ontem saíram pelo menos 80% dele e não houve sinal de bloqueio do Instagram nas últimas 36 h. Se aparecer "tente novamente mais tarde", reCAPTCHA ou aviso de restrição numa DM, num follow ou numa curtida, o teto volta um degrau, a escada para e chega um alerta no Telegram. Para voltar a subir, ajuste `escada_alvo` de novo.
+
 ## Estrutura
 
 ```
