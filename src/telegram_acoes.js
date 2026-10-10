@@ -4,6 +4,8 @@
 // Tudo que gasta crédito, publica ou dispara DM pede confirmação por botão.
 // ============================================================
 const { db, agora, obterConfig, definirConfig } = require('./db');
+const orcamento = require('./orcamento');
+const funcionalidades = require('./reels_funcionalidades');
 
 let tg = null; let s = null; // telegram core e serviços do servidor
 const esc = (t) => tg.esc(t);
@@ -102,6 +104,75 @@ async function cmdReel({ chatId, args }) {
   const d = args ? s.fabrica.listarDores().find((x) => x.chave === args.trim()) : s.fabrica.proximaDor();
   if (!d) return tg.enviar(args ? `Não achei a dor "${esc(args)}". Veja /dores.` : 'Todas as dores já têm Reel. Use /criar tema livre.', { chatId });
   return confirmarReel({ chatId, dorChave: d.chave, publicar: false, titulo: d.titulo });
+}
+
+// Lote de Reels de funcionalidade: um de cada vez (não disputa a Higgsfield), sempre como rascunho,
+// e cada prévia chega aqui com os botões — nada é publicado sem o OK do Isaac (pedido de 09/10/2026)
+let loteAtivo = null;
+async function loteFuncionalidades({ quantidade = 3, chatId = null } = {}) {
+  if (loteAtivo) throw new Error(`Já há um lote em andamento (${loteAtivo.feitos}/${loteAtivo.total})`);
+  if (!tg || !tg.chatPareado()) throw new Error('Telegram não pareado: sem ele não há como aprovar antes de publicar');
+  const fila = funcionalidades.pendentes().slice(0, Math.max(1, Math.min(6, Number(quantidade) || 3)));
+  if (!fila.length) throw new Error('Todas as funcionalidades já têm Reel');
+  loteAtivo = { total: fila.length, feitos: 0, itens: fila.map((f) => f.titulo) };
+  await tg.enviar(`🧩 <b>Lote de Reels de funcionalidade</b> · ${fila.length} vídeo(s), um de cada vez\n${fila.map((f, i) => `${i + 1}. ${esc(f.titulo)}`).join('\n')}\n\nCada prévia chega aqui com os botões. <b>Nada sai sem o seu OK.</b>`, { chatId });
+  (async () => {
+    try {
+      for (const f of fila) {
+        const custo = await custoVideo(MODELO_REEL);
+        const orc = await orcamento.estado(s.hfMcp).catch(() => null);
+        if (orc && orc.disponivel_hoje !== null && custo && orc.disponivel_hoje < custo) {
+          await tg.enviar(`⛔ Lote parado: ${orc.disponivel_hoje} créditos livres hoje e o vídeo custa ~${custo} (a reserva do diário fica intacta). Faltaram: ${esc(fila.slice(loteAtivo.feitos).map((x) => x.titulo).join(', '))}.`, { chatId });
+          return;
+        }
+        const execId = s.fabrica.iniciarReel({ dor_chave: f.dor_chave, modelo: MODELO_REEL, publicar: false });
+        await tg.enviar(`▶️ ${loteAtivo.feitos + 1}/${loteAtivo.total} · <b>${esc(f.titulo)}</b> (execução #${execId}, ~${custo ?? '?'} créditos)`, { chatId });
+        await acompanharExecucao(execId, chatId);
+        loteAtivo.feitos += 1;
+      }
+      await tg.enviar(`✅ Lote concluído: ${loteAtivo.feitos} prévia(s) enviadas. Faltam ${funcionalidades.pendentes().length} funcionalidade(s) sem Reel.\n<i>Dica: não publique dois Reels no mesmo dia do vídeo diário (19:30) — use /agendar ID HH:MM DD/MM.</i>`, { chatId });
+    } catch (e) {
+      await tg.enviar(`⚠️ Lote interrompido: ${esc(e.message)}`, { chatId });
+    } finally { loteAtivo = null; }
+  })();
+  return { iniciado: true, itens: fila.map((f) => f.titulo) };
+}
+
+async function cmdLoteFuncoes({ chatId, args }) {
+  const pend = funcionalidades.pendentes();
+  if (!pend.length) return tg.enviar('Todas as funcionalidades já têm Reel.', { chatId });
+  const n = Math.max(1, Math.min(6, Number(args) || 3));
+  const custo = await custoVideo(MODELO_REEL);
+  return tg.pedirConfirmacao(`🧩 Gerar <b>${Math.min(n, pend.length)}</b> Reel(s) de funcionalidade (rascunho com prévia aqui)?\n${pend.slice(0, n).map((f) => `• ${esc(f.titulo)}`).join('\n')}\n💳 ~${custo ?? '?'} créditos cada · ${pend.length} funcionalidade(s) sem Reel`,
+    () => loteFuncionalidades({ quantidade: n, chatId }).catch((e) => tg.enviar(`⚠️ ${esc(e.message)}`, { chatId })), { chatId, rotulo: 'Gerar lote' });
+}
+
+// Carrossel de custo real pronto: lâminas na ordem + legenda + botões (nada sai sem o OK do Isaac)
+async function previaCarrossel(c, chatId = null) {
+  if (!tg || !tg.chatPareado() || !c) return;
+  if (!c.publicacao_id) return tg.enviar(`⚠️ Carrossel #${c.id} terminou com <b>${esc(c.status)}</b>: ${esc(c.erro || '')} · ${c.creditos ?? 0} créditos`, { chatId });
+  const laminas = c.laminas || [];
+  for (const l of laminas) {
+    if (!l.url) continue;
+    const aviso = l.reprovada ? `\n⚠️ Supervisor: ${(l.supervisao && l.supervisao.problemas || []).join('; ').slice(0, 300)}` : '';
+    await tg.enviarMidia('foto', l.url, `${l.n}/${laminas.length}${aviso}`.slice(0, 1000), { chatId });
+  }
+  const pub = s.obterPublicacao(c.publicacao_id);
+  const revisar = c.status === 'REVISAR' ? '\n⚠️ <b>Revise os números das lâminas</b>: o supervisor reprovou alguma ou não conseguiu conferir.' : '';
+  return tg.enviar(`🖼 <b>Carrossel #${c.id}</b> · ${esc(c.tema || '')} · ${c.creditos} créditos · rascunho #${c.publicacao_id}${revisar}\n\n${esc(legendaCurta(pub ? pub.legenda : c.legenda))}`, { chatId, botoes: botoesPublicacao(c.publicacao_id, { temVideo: false }) });
+}
+
+async function cmdCarrossel({ chatId, args }) {
+  const [peso, horas] = String(args || '').replace(/,/g, '.').split(/\s+/).filter(Boolean).map(Number);
+  const corpo = {};
+  if (peso) corpo.peso_g = peso;
+  if (horas) corpo.horas = horas;
+  const rot = s.carrossel.roteiroCustoPeca(corpo);
+  return tg.pedirConfirmacao(`🖼 <b>Carrossel de custo real</b> · ${esc(rot.tema)}\n${rot.laminas.length} lâminas · até ${s.carrossel.TETO_CREDITOS_PADRAO} créditos · a prévia chega aqui antes de publicar.\n<i>Outra peça: /carrossel PESO_G HORAS</i>`, async () => {
+    const c = s.carrossel.criar(corpo);
+    await tg.enviar(`▶️ Carrossel #${c.id} em geração (lâmina por lâmina, com supervisor). Leva uns 10 minutos.`, { chatId });
+    s.carrossel.gerar(c.id).then((r) => previaCarrossel(r, chatId)).catch((e) => tg.enviar(`⚠️ ${esc(e.message)}`, { chatId }));
+  }, { chatId, rotulo: 'Gerar carrossel' });
 }
 
 function criarDorLivre(texto) {
@@ -403,6 +474,8 @@ function iniciar(telegram, servicos) {
   const C = 'Criar conteúdo'; const E = 'Campanha emergencial';
   tg.registrarComando('dores', cmdDores, { ajuda: 'dores do público e Reels feitos (botões para gerar)', secao: C });
   tg.registrarComando('reel', cmdReel, { ajuda: '[dor] · Reel da próxima dor, com prévia antes de publicar', secao: C });
+  tg.registrarComando('carrossel', cmdCarrossel, { ajuda: '[peso_g horas] · carrossel de custo real (8 lâminas), com prévia antes de publicar', secao: C });
+  tg.registrarComando('lote_funcoes', cmdLoteFuncoes, { ajuda: '[N] · lote de Reels das funcionalidades do sistema, sem repetir, com prévia antes de publicar', secao: C });
   tg.registrarComando('criar', cmdCriar, { ajuda: 'tema · Reel sobre um tema livre, com prévia', secao: C });
   tg.registrarComando('humor', cmdHumor, { ajuda: 'situação · vídeo com personagens e fala, roteiro para aprovar', secao: C });
   tg.registrarComando('post', cmdPost, { ajuda: 'mensagem · post estático (arte + legenda), com prévia', secao: C });
@@ -462,4 +535,4 @@ async function aoVideoPronto(videoId) {
   if (!v.legenda) await tg.enviar(`⚠️ Sem legenda: defina com /legenda ${pub.id} texto antes de publicar.`);
 }
 
-module.exports = { iniciar, aoVideoPronto, tiktokManual };
+module.exports = { iniciar, aoVideoPronto, tiktokManual, loteFuncionalidades, previaCarrossel };

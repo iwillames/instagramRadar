@@ -20,6 +20,10 @@ while ($true) {
       if ($d.em_execucao) { $motivo = 'video diario em execucao' }
       $n = Invoke-RestMethod "$base/api/tiktok-negocio" -TimeoutSec 25
       if ($n.em_execucao) { $motivo = 'TikTok Negocio em execucao' }
+      $f = Invoke-RestMethod "$base/api/fabrica" -TimeoutSec 25
+      if (@($f.ativas).Count -gt 0) { $motivo = 'Fabrica de Reels em execucao (lote ou Reel avulso)' }
+      $c = (Invoke-RestMethod "$base/api/carrosseis" -TimeoutSec 25).carrosseis | Where-Object { $_.status -eq 'GERANDO' }
+      if ($c) { $motivo = "carrossel #$(($c | Select-Object -First 1).id) sendo gerado" }
     }
   } catch { $motivo = $null }   # servidor ja fora do ar: nada a proteger
   if (-not $motivo) { break }

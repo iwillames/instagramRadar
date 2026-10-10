@@ -531,6 +531,8 @@ async function publicarAgora(id) {
     try { permalink = (await ig.detalhesMidia(mediaId)).permalink || null; } catch { /* permalink é opcional */ }
     db.prepare(`UPDATE publicacoes SET status='PUBLICADO', container_id=?, container_status='PUBLISHED', media_id=?, permalink=?, erro=NULL,
       publicado_em=?, atualizado_em=? WHERE id=?`).run(cid, mediaId, permalink, agora(), agora(), p.id);
+    // Rascunho da Fábrica aprovado depois: o link entra no catálogo que o agente usa no follow-up
+    if (permalink) db.prepare('UPDATE reels_catalogo SET permalink=? WHERE publicacao_id=? AND permalink IS NULL').run(permalink, p.id);
     console.log(`[publicacao] #${p.id} publicada: ${permalink || mediaId}`);
     return obterPublicacao(p.id);
   } catch (e) {
@@ -551,12 +553,23 @@ rota('GET', '/api/carrosseis/roteiro', ({ query }) => {
   if (query.horas) { if (num(query.horas) === null) throw new ErroHttp(400, 'Horas inválidas.'); entradas.horas = num(query.horas); }
   return carrossel.roteiroCustoPeca(entradas);
 });
-rota('GET', '/api/carrosseis/:id', ({ params }) => { const c = carrossel.ler(params.id); if (!c) throw new ErroHttp(404, 'Carrossel não encontrado'); return c; });
+// Retoma um carrossel que parou em ERRO: gerar() pula as lâminas já prontas, então não regasta créditos
+rota('POST', '/api/carrosseis/:id/retomar', ({ params }) => {
+  const c = carrossel.ler(params.id);
+  if (!c) throw new ErroHttp(404, 'Carrossel não encontrado');
+  if (c.status !== 'ERRO') throw new ErroHttp(400, `Só dá para retomar carrossel em ERRO (este está ${c.status}).`);
+  if (db.prepare("SELECT id FROM carrosseis WHERE status='GERANDO'").get()) throw new ErroHttp(400, 'Já há um carrossel em geração.');
+  db.prepare("UPDATE carrosseis SET status='GERANDO', erro=NULL, atualizado_em=? WHERE id=?").run(agora(), c.id);
+  carrossel.gerar(c.id).then((r) => { console.log(`[carrossel] #${r.id} ${r.status} · ${r.creditos} créditos${r.erro ? ` · ${r.erro}` : ''}`); return telegramAcoes.previaCarrossel(r); })
+    .catch((e) => console.error('[carrossel]', e.message));
+  return { ok: true, retomado: c.id };
+});
+rota('GET', '/api/carrosseis/:id',({ params }) => { const c = carrossel.ler(params.id); if (!c) throw new ErroHttp(404, 'Carrossel não encontrado'); return c; });
 rota('POST', '/api/carrosseis', ({ body }) => {
   if (!hfMcp.conectado()) throw new ErroHttp(400, 'Conecte a conta Higgsfield (MCP) em Configurações para gerar as lâminas.');
   let c;
   try { c = carrossel.criar(body || {}); } catch (e) { throw new ErroHttp(400, e.message); }
-  carrossel.gerar(c.id).then((r) => console.log(`[carrossel] #${r.id} ${r.status} · ${r.creditos} créditos${r.erro ? ` · ${r.erro}` : ''}`))
+  carrossel.gerar(c.id).then((r) => { console.log(`[carrossel] #${r.id} ${r.status} · ${r.creditos} créditos${r.erro ? ` · ${r.erro}` : ''}`); return telegramAcoes.previaCarrossel(r); })
     .catch((e) => console.error('[carrossel]', e.message));
   return c;
 });
@@ -802,7 +815,15 @@ rota('POST', '/api/fabrica/reel', ({ body }) => {
     return { ok: true, execucao: id };
   } catch (e) { throw new ErroHttp(400, e.message); }
 });
-rota('GET', '/api/fabrica/execucoes/:id', ({ params }) => { const e = grafoMod.obter(params.id); if (!e) throw new ErroHttp(404, 'Execução não encontrada'); return e; });
+// Reels de funcionalidade: lista do que falta e lote com prévia no Telegram (nunca publica sozinho)
+rota('GET', '/api/fabrica/funcionalidades', () => {
+  const pend = new Set(require('./reels_funcionalidades').pendentes().map((f) => f.chave));
+  return require('./reels_funcionalidades').FUNCIONALIDADES.map((f) => ({ chave: f.chave, titulo: f.titulo, pendente: pend.has(f.chave) }));
+});
+rota('POST', '/api/fabrica/lote-funcionalidades', async ({ body }) => {
+  try { return await telegramAcoes.loteFuncionalidades({ quantidade: body.quantidade }); } catch (e) { throw new ErroHttp(400, e.message); }
+});
+rota('GET', '/api/fabrica/execucoes/:id',({ params }) => { const e = grafoMod.obter(params.id); if (!e) throw new ErroHttp(404, 'Execução não encontrada'); return e; });
 rota('POST', '/api/fabrica/execucoes/:id/cancelar', ({ params }) => ({ ok: grafoMod.cancelar(params.id) }));
 rota('POST', '/api/fabrica/dores', ({ body }) => {
   const chave = String(body.chave || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
@@ -1322,7 +1343,7 @@ servidor.listen(config.porta, () => {
     assumirLock();
     agente.iniciar();
     telegramAcoes.iniciar(telegram, {
-      agente, fabrica, grafo: grafoMod, hfMcp, ia: iaMod,
+      agente, fabrica, grafo: grafoMod, hfMcp, ia: iaMod, carrossel,
       criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarAgora, publicarReelNosDois,
     });
     telegram.iniciar({ agente, coleta, relatorio, ia: iaMod });

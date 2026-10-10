@@ -10,6 +10,7 @@ const { db, agora, obterConfigJson } = require('./db');
 const grafo = require('./grafo');
 const iaMod = require('./ia');
 const hfMcp = require('./higgsfield_mcp');
+const funcionalidades = require('./reels_funcionalidades');
 
 // Ranking da pesquisa de 14/09/2026 (relatorios/roteiro-reel-02-*.md tem as fontes)
 const DORES_SEMENTE = [
@@ -38,6 +39,7 @@ function semear() {
   for (const d of DORES_SEMENTE) insD.run(d.chave, d.ordem, d.titulo, d.frase, d.evidencias, d.resolve_com, JSON.stringify(d.segmentos), agora());
   const insR = db.prepare('INSERT OR IGNORE INTO reels_catalogo(chave, dor_chave, permalink, dor, frase, segmentos, criado_em) VALUES(?,?,?,?,?,?,?)');
   for (const r of REELS_SEMENTE) insR.run(r.chave, r.dor_chave, r.permalink, r.dor, r.frase, JSON.stringify(r.segmentos), agora());
+  funcionalidades.semear();
 }
 
 function listarDores() {
@@ -46,8 +48,9 @@ function listarDores() {
 function listarReels() {
   return db.prepare('SELECT * FROM reels_catalogo ORDER BY criado_em').all().map((r) => ({ ...r, segmentos: JSON.parse(r.segmentos || '[]') }));
 }
+// Funcionalidades ficam fora da fila de dores: só saem pelo lote (/lote_funcoes), que avisa no Telegram antes de publicar
 function proximaDor() {
-  return listarDores().find((d) => !d.reels.length) || null;
+  return listarDores().find((d) => !d.reels.length && !funcionalidades.eFuncionalidade(d.chave)) || null;
 }
 
 // Ligações com o servidor (evita require circular): criarVideo, aguardarVideo, publicarNosDois
@@ -69,9 +72,10 @@ function nosDoReel({ modelo, publicar }) {
     },
     {
       id: 'roteiro', titulo: 'Roteiro (redator IA + supervisor)', maxRodadas: 2, aoEstourar: 'seguir',
-      executar: (ctx, { correcao }) => iaMod.redigirRoteiro({ dor: ctx.dor, reelsAnteriores: listarReels(), correcao }),
+      // Reel de funcionalidade (dor "func-*") leva os fatos verificados no código do app ao redator e ao supervisor
+      executar: (ctx, { correcao }) => iaMod.redigirRoteiro({ dor: ctx.dor, reelsAnteriores: listarReels(), correcao, extra: (funcionalidades.contexto(ctx.dor.chave) || {}).extra || '' }),
       verificar: async (ctx, roteiro) => {
-        const v = await iaMod.supervisionarRoteiro({ roteiro, dor: ctx.dor, reelsAnteriores: listarReels() });
+        const v = await iaMod.supervisionarRoteiro({ roteiro, dor: ctx.dor, reelsAnteriores: listarReels(), excecoes: (funcionalidades.contexto(ctx.dor.chave) || {}).excecoes || '' });
         if (String(roteiro.titulo_tiktok || '').length > hfMcp.TIKTOK_TITULO_MAX) { v.aprovado = false; (v.problemas = v.problemas || []).push(`titulo_tiktok com ${roteiro.titulo_tiktok.length} caracteres (máx. 150)`); }
         return v;
       },

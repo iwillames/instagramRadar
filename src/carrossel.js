@@ -201,13 +201,17 @@ async function gerar(id, deps = {}) {
         creditos += CREDITOS_POR_IMAGEM;
         l.tentativas = t;
         let sup = { aprovado: true, nota: null, problemas: ['supervisor indisponível: revise o texto das lâminas antes de publicar'], sugestao: '', descricao: '' };
+        let supFalhou = false;
         if (supervisorLigado) {
-          sup = await ia.supervisionarQuadro({ imagemUrl: img.url, promptOriginal: prompt, tema: rot.tema, versaoClara: true, tipo: 'lamina', formato: FORMATO, textosExatos: l.textos });
+          // Falha do supervisor não derruba o carrossel (em 09/10/2026 derrubou na lâmina 6 com 12 créditos gastos):
+          // a lâmina fica para revisão humana e não gasta outra tentativa
+          try { sup = await ia.supervisionarQuadro({ imagemUrl: img.url, promptOriginal: prompt, tema: rot.tema, versaoClara: true, tipo: 'lamina', formato: FORMATO, textosExatos: l.textos }); }
+          catch (e) { supFalhou = true; sup = { aprovado: false, nota: null, problemas: [`supervisor falhou (${e.message}): confira os números desta lâmina`], sugestao: '', descricao: '' }; }
         }
         const tentativa = { url: img.url, job_id: img.job_id, supervisao: sup };
         if (!melhor || (sup.aprovado && !melhor.supervisao.aprovado) || ((sup.nota || 0) > (melhor.supervisao.nota || 0) && sup.aprovado === melhor.supervisao.aprovado)) melhor = tentativa;
         salvar(id, { laminas: laminas.map((x) => (x.n === l.n ? { ...x, url: melhor.url, job_id: melhor.job_id, supervisao: melhor.supervisao } : x)), creditos });
-        if (sup.aprovado) break;
+        if (sup.aprovado || supFalhou) break;
         prompt = `${l.prompt} CORREÇÃO OBRIGATÓRIA desta vez: ${sup.sugestao || (sup.problemas || []).join('; ')}`;
       }
       l.url = melhor.url; l.job_id = melhor.job_id; l.supervisao = melhor.supervisao;

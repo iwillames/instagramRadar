@@ -393,6 +393,26 @@ const ESQUEMA_QUADRO = {
   required: ['aprovado', 'nota', 'problemas', 'sugestao', 'descricao'],
   additionalProperties: false,
 };
+// Imagem vai em base64: desde 09/10/2026 a API recusa baixar a URL da Higgsfield (CloudFront) por causa do robots.txt,
+// e o supervisor visual caía em "indisponível" e aprovava tudo sem olhar. Logo depois de gerada, a imagem às vezes
+// ainda não está no CDN: tenta de novo algumas vezes. Não cai para URL (a API recusa sempre).
+async function fonteImagem(url) {
+  let ultimo = null;
+  for (let t = 1; t <= 5; t++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const tipo = (r.headers.get('content-type') || '').split(';')[0].trim();
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > 3.7 * 1024 * 1024) throw new Error(`imagem de ${Math.round(buf.length / 1048576)} MB, acima do limite`);
+      const media = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(tipo) ? tipo
+        : buf[0] === 0x89 ? 'image/png' : buf[0] === 0xff ? 'image/jpeg' : 'image/webp';
+      return { type: 'base64', media_type: media, data: buf.toString('base64') };
+    } catch (e) { ultimo = e; await new Promise((r) => setTimeout(r, 4000 * t)); }
+  }
+  throw new Error(`não consegui baixar a imagem para o supervisor (${ultimo && ultimo.message})`);
+}
+
 async function supervisionarQuadro({ imagemUrl, promptOriginal, tema, versaoClara = false, tipo = 'quadro', formato = '9:16', textosExatos = [] }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   // Lâmina de carrossel (27/09/2026): o que decide é o texto sair EXATO (números em reais), não a cena.
@@ -413,7 +433,7 @@ Critério "uau" (subjetivo, só desempata): a imagem chamaria atenção no feed?
     messages: [{
       role: 'user',
       content: [
-        { type: 'image', source: { type: 'url', url: imagemUrl } },
+        { type: 'image', source: await fonteImagem(imagemUrl) },
         { type: 'text', text: `${criterios}\n\nPROMPT USADO PARA GERAR:\n${promptOriginal}` },
       ],
     }],
@@ -443,7 +463,7 @@ Critério "uau" (só desempata): a lâmina faria a pessoa passar para a próxima
     messages: [{
       role: 'user',
       content: [
-        { type: 'image', source: { type: 'url', url: imagemUrl } },
+        { type: 'image', source: await fonteImagem(imagemUrl) },
         { type: 'text', text: `Tema do carrossel: ${tema}
 
 ${criterios}
