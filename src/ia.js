@@ -182,12 +182,30 @@ const REGRAS_DM_B = `Regras da primeira mensagem (abordagem, VARIANTE B "pergunt
 - nenhum link, nenhum preço, nenhuma promessa fora dos fatos do produto; português do Brasil natural, no máximo um emoji.`;
 const regrasDm = (variante) => (variante === 'B' ? REGRAS_DM_B : REGRAS_DM);
 
+// Regras resumidas das skills cold-email e social (marketingskills, instaladas em 11/10/2026 a pedido do Isaac).
+// Só o que vale para Direct e Reels, em poucas linhas: a skill inteira (~25 mil tokens) multiplicaria o custo de cada chamada.
+const ESCRITA_HUMANA = `Escrita que não parece robô (vale para todo texto que sai para o público):
+- fale do mundo da pessoa ("você", "sua peça", "seus pedidos") mais do que de nós; nunca abra com quem somos nem com "espero que esteja bem", "vi seu perfil e…", "me chamo…";
+- o detalhe pessoal tem de levar à dor: se der para tirar a observação do começo e a mensagem continuar fazendo sentido, a observação está solta;
+- cada frase precisa merecer o lugar; na dúvida, corte;
+- PROIBIDO (marcas de texto de IA): contraste revelado ("não é X, é Y", "não porque X, mas porque Y"); lista de negações ("sem X, sem Y, sem Z"; uma ausência simples como "sem cartão" pode); pergunta que você mesmo responde ("O resultado? …") e revelação com dois-pontos ("O melhor: …"); frase que termina e emenda vírgula repetindo a mesma ideia; jargão e clichê ("alavancar", "solução completa", "revolucionar", "levar ao próximo nível", "diga adeus a", "a verdade é que", "vou ser sincero");
+- travessão (—) só na assinatura "— Isaac"; no corpo use ponto ou vírgula;
+- pedido de baixo atrito: uma pergunta que se responde em uma linha; nunca peça chamada ou reunião.`;
+
+// Regras da skill social para Reels e TikTok (roteiro e legenda).
+const REGRAS_SOCIAL = `Regras de vídeo curto e legenda:
+- regra dos 3 segundos: o primeiro quadro já mostra a dor (gancho visual) e o texto na tela aparece no primeiro segundo; nada de introdução nem logo abrindo o vídeo;
+- estrutura problema → solução: a dor no começo, o alívio no fim; muita gente assiste sem som, então a piada precisa funcionar só com a imagem e o texto na tela;
+- legenda: primeira linha é o gancho com a frase que o público usa; parágrafos normais (nada de uma frase curta por linha o post inteiro); no máximo uma lista por legenda; emoji nunca como marcador de cada linha;
+- sem isca de engajamento vazia ("Concorda?", "Leia de novo"); se pedir comentário, que seja uma pergunta real e concreta sobre a rotina do maker;
+- link nunca no corpo da legenda do Instagram (derruba o alcance): o CTA é "link da bio".`;
+
 async function mensagemAbordagem(lead, contexto = '', variante = 'A') {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
-    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${regrasDm(variante)}`,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${regrasDm(variante)}\n\n${ESCRITA_HUMANA}`,
     output_config: { effort: config.ia.effort },
     messages: [{
       role: 'user',
@@ -223,7 +241,7 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
   const resp = await obterCliente().messages.create({
     model: config.ia.modeloLeve,
     max_tokens: 1024,
-    system: `Você é o SUPERVISOR de qualidade das mensagens de prospecção do WilPrintFlow. Você não escreveu o texto; avalie com rigor e sem simpatia pelo redator. Aprove só o que passaria por uma mensagem escrita por um vendedor humano atencioso.\n\n${FATOS_PRODUTO}`,
+    system: `Você é o SUPERVISOR de qualidade das mensagens de prospecção do WilPrintFlow. Você não escreveu o texto; avalie com rigor e sem simpatia pelo redator. Aprove só o que passaria por uma mensagem escrita por um vendedor humano atencioso. Reprove texto com as marcas de IA listadas abaixo (contraste revelado, pergunta autorrespondida, lista de negações, jargão, travessão fora da assinatura).\n\n${FATOS_PRODUTO}\n\n${ESCRITA_HUMANA}`,
     output_config: { effort: config.ia.effort, format: { type: 'json_schema', schema: ESQUEMA_SUPERVISAO } },
     messages: [{
       role: 'user',
@@ -313,7 +331,7 @@ async function responderConversa(conversa, mensagens, lead) {
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
-    system: `${SISTEMA}\n\n${FATOS_PRODUTO}`,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${ESCRITA_HUMANA}`,
     output_config: { effort: config.ia.effort },
     messages: [{
       role: 'user',
@@ -512,7 +530,7 @@ const ESQUEMA_ROTEIRO = {
 async function redigirRoteiro({ dor, reelsAnteriores = [], correcao = '', extra = '', duracaoSeg = null }) {
   const duracao = duracaoSeg ? `${duracaoSeg} s` : '5–10 s';
   return gerarJson({
-    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}\nVocê é o roteirista dos Reels do WilPrintFlow: vídeos de ${duracao}, uma dor por vídeo, cena concreta que quem imprime em 3D reconhece na hora.
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}\n\n${REGRAS_SOCIAL}\n\n${ESCRITA_HUMANA}\nVocê é o roteirista dos Reels do WilPrintFlow: vídeos de ${duracao}, uma dor por vídeo, cena concreta que quem imprime em 3D reconhece na hora.
 FALA: o áudio destes modelos só sai claro com pouquíssimo texto falado. No máximo UMA fala por vídeo, de até 6 palavras, dita devagar por UM personagem, e a MESMA frase tem de aparecer escrita na tela (legenda curta). Nada de diálogo entre dois personagens, nada de duas falas seguidas. Sem fala é sempre uma opção melhor do que fala corrida: prefira som ambiente (impressora, bancada) e o texto na tela contando a piada.
 EFEITOS CONTIDOS: nada derrete, explode, cai, voa ou é arrastado; a impressora não se deforma. Movimentos pequenos e plausíveis; a graça vem da expressão e do tempo de comédia (em 18/09/2026 o Isaac descartou um vídeo por peça derretendo e placa caindo). IMPORTANTE: no prompt_video NÃO escreva essa lista de proibições nem em forma negativa (modelo de vídeo ignora negação e pode ser induzido pela palavra). Descreva só o que acontece, de forma positiva: "the printer stays perfectly still and intact, the part stays in place on the bed, calm small movements, only eyes and posture change".
 MÚSICA: todo prompt_video pede música de fundo instrumental suave do início ao fim, sem voz, junto do som ambiente — vídeo sem música soa vazio (ordem do Isaac, 18/09/2026).`,
@@ -539,13 +557,14 @@ const ESQUEMA_SUPERVISAO_ROTEIRO = {
 };
 async function supervisionarRoteiro({ roteiro, dor, reelsAnteriores = [], excecoes = '' }) {
   return gerarJson({
-    system: `Você é o SUPERVISOR de roteiros de Reels do WilPrintFlow. Não escreveu o roteiro; avalie com rigor.\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}`,
+    system: `Você é o SUPERVISOR de roteiros de Reels do WilPrintFlow. Não escreveu o roteiro; avalie com rigor.\n\n${FATOS_PRODUTO}\n\n${IDENTIDADE_VIDEO}\n\n${REGRAS_SOCIAL}`,
     prompt: `Critérios (todos precisam passar):
 1. O gancho traduz a DOR informada com a linguagem do público (não genérico, não slogan de empresa).
 2. A cena é física, concreta e filmável em um plano único; mostra peça impressa em 3D; combina com a dor.
 3. prompt_imagem em inglês, com paleta laranja/preto/branco, faixa preta "WilPrintFlow" no rodapé, textos visíveis em português; prompt_video sem cortes, com música de fundo instrumental suave pedida explicitamente; no máximo UMA fala de até 6 palavras, dita devagar, com a mesma frase escrita na tela (reprove diálogo entre personagens ou duas ou mais falas: o áudio sai embolado).
 4. Legenda: começa pelo gancho, tem lista de 3–5 itens, fechamento, CTA "Teste grátis no link da bio" e hashtags; afirma só fatos do produto (nada inventado); ≤ 900 caracteres.
 5. titulo_tiktok ≤ 150 caracteres contando hashtags.
+5b. Legenda sem marcas de texto de IA (contraste "não é X, é Y", pergunta autorrespondida, uma frase por linha o post inteiro, emoji como marcador) e sem link no corpo.
 6. Não repete cena/gancho de Reels anteriores.
 Nota 0–10 pelo potencial de o público se reconhecer na cena (só desempate; reprove apenas por falha objetiva).
 ${excecoes ? `\nEXCEÇÕES VÁLIDAS PARA ESTE ROTEIRO (prevalecem sobre os critérios acima): ${excecoes}\n` : ''}

@@ -21,6 +21,7 @@ const ig = require('./instagram_api');
 const navegador = require('./navegador');
 const iaMod = require('./ia');
 const conteudo = require('./conteudo');
+const calcMod = require('./calculadora');
 const telegram = require('./telegram');
 
 const MODOS = ['desligado', 'copiloto', 'autonomo'];
@@ -57,6 +58,12 @@ const PADROES = {
   // deu 1 resposta em 108. UMA mensagem por lead ("testou uma peça? posso ajudar?"), só qui/sáb de manhã: envios das 9–12 h
   // responderam 8,6% contra 0 de 41 depois das 14 h; quinta (21%) e sábado (14%) foram os melhores dias.
   // Nasce PENDENTE (o Isaac aprova cada uma); `retomada_auto=1` só vale com o agente no autônomo, e só ele liga.
+  // Janela do alcance a frio (11/10/2026, engenharia reversa de 308 abordagens): 18–21 h respondeu 4,3% (1/23) contra 18–23% de
+  // 9–12 h e 15–18 h. Abordagem e follow-up só saem nesta janela; réplicas seguem a `janela` geral (conversa viva não espera).
+  janela_frio: '09:00-18:00',
+  // Peso do teto a frio por dia da semana (dom,seg,ter,qua,qui,sex,sáb), 11/10/2026: qua 25,6%, sáb 25,0%, qui 21,1% de resposta
+  // contra seg 7,4%, ter 9,7%, sex 10,3%. Teto do dia = max_dia × peso, NUNCA acima de max_dia (o limite de segurança da conta).
+  peso_semana: '1,0.7,0.7,1,1,0.7,1',
   retomada: 1, retomada_auto: 0, retomada_dias: 3, retomada_max_dias: 30, retomada_dias_semana: '4,6', retomada_janela: '09:00-12:00', retomada_max_dia: 4,
 };
 
@@ -108,14 +115,15 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['teste_ab', 'abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
+const CHAVES_RASTREADAS = ['teste_ab', 'abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
     if (novo[k] === undefined) continue;
     let v = novo[k];
     if (k === 'modo' && !MODOS.includes(String(v))) throw new Error(`Modo inválido: ${v}`);
-    if ((k === 'janela' || k === 'retomada_janela') && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(String(v))) throw new Error('Janela no formato HH:MM-HH:MM');
+    if ((k === 'janela' || k === 'retomada_janela' || k === 'janela_frio') && !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(String(v))) throw new Error('Janela no formato HH:MM-HH:MM');
+    if (k === 'peso_semana' && !/^(0(\.\d+)?|1(\.0+)?)(,(0(\.\d+)?|1(\.0+)?)){6}$/.test(String(v))) throw new Error('Peso por dia: 7 números de 0 a 1 separados por vírgula, de domingo a sábado');
     if (k === 'retomada_dias_semana' && !/^[0-6](,[0-6])*$/.test(String(v))) throw new Error('Dias da semana como 0–6 separados por vírgula (0 = domingo)');
     if (typeof PADROES[k] === 'number') { v = Number(v); if (!Number.isFinite(v) || v < 0) throw new Error(`Valor inválido em ${k}`); }
     definirConfig(`agente_${k}`, v);
@@ -165,6 +173,11 @@ function enviadosHoje(tipos = null) {
 // abordando desconhecido, não para deixar conversa viva sem resposta.
 // A retomada entra no teto a frio: é mensagem que o lead não pediu, mesmo já tendo conversado.
 const enviadosFrioHoje = () => enviadosHoje(['abordagem', 'followup', 'retomada']);
+// Teto a frio do dia: max_dia × peso do dia da semana (PADROES.peso_semana), nunca acima de max_dia
+function tetoFrio(cfg, data = new Date()) {
+  const p = Number(String(cfg.peso_semana || '').split(',')[data.getDay()]);
+  return Math.round(cfg.max_dia * (Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 1));
+}
 
 // Escada do teto a frio (ver PADROES.escada_*)
 function enviadosFrioOntem() {
@@ -183,7 +196,8 @@ function subirEscada() {
   const ontem = enviadosFrioOntem();
   if (bloqueio && Date.now() - Date.parse(bloqueio) < 36 * 3600000) { registrar('aviso', 'escada', `Teto a frio mantido em ${cfg.max_dia}: houve sinal de bloqueio em ${bloqueio.slice(0, 16)}`); return; }
   // Só sobe o degrau que foi de fato testado: teto que sobrou ontem não prova que a conta aguenta mais
-  if (ontem < cfg.max_dia * 0.8) { registrar('info', 'escada', `Teto a frio mantido em ${cfg.max_dia}: ontem saíram ${ontem} (precisa de ${Math.ceil(cfg.max_dia * 0.8)} para subir)`); return; }
+  const tetoOntem = tetoFrio(cfg, new Date(Date.now() - 86400000));
+  if (ontem < tetoOntem * 0.8) { registrar('info', 'escada', `Teto a frio mantido em ${cfg.max_dia}: ontem saíram ${ontem} de ${tetoOntem} (precisa de ${Math.ceil(tetoOntem * 0.8)} para subir)`); return; }
   const novo = Math.min(cfg.escada_alvo, cfg.max_dia + (cfg.escada_passo || 5));
   salvarCfg({ max_dia: novo }, 'escada');
   registrar('info', 'escada', `Teto a frio subiu ${cfg.max_dia}→${novo} (ontem ${ontem} enviados, sem bloqueio; alvo ${cfg.escada_alvo})`);
@@ -276,6 +290,18 @@ function segmentoDe(texto) {
   if (/resina|pintad|pintura|miniatura|action figure|colecion/.test(t)) return 'resina';
   if (/personaliz|encomenda|presente|lembranc|decora|sob medida/.test(t)) return 'personalizado';
   return 'geral';
+}
+// Prioridade na fila (11/10/2026, engenharia reversa de 308 abordagens): o score do ICP saturou (170 leads com 100
+// responderam 14,7%; 60–79 responderam 30,8%). Pontos pelos sinais que mais responderam; rever com 600+ abordagens.
+function prioridadeLead(lead, post) {
+  const t = leads.normalizar(`${lead.biografia || ''} ${(post && post.legenda) || ''} ${typeof lead.sinais === 'string' ? lead.sinais : JSON.stringify(lead.sinais || '')}`);
+  const motivos = []; let p = 0;
+  const seg = Number(lead.seguidores), sc = Number(lead.score);
+  if (seg >= 1000 && seg < 5000) { p += 2; motivos.push('1k–5k seguidores'); } else if (seg < 300 || seg >= 5000) p += 1;
+  if (sc >= 60 && sc < 80) { p += 2; motivos.push('score 60–79'); } else if (sc >= 80 && sc < 100) p += 1;
+  if (/cosplay|action|figure|miniatura|rpg|colecion/.test(t)) { p += 1; motivos.push('figuras/miniaturas'); }
+  if (/shopee|elo7|mercado ?livre|amazon/.test(t)) { p += 1; motivos.push('marketplace'); }
+  return { pontos: p, texto: `prioridade ${p}${motivos.length ? ` (${motivos.join(', ')})` : ''}` };
 }
 // Primeira frase da legenda, cortada em palavra inteira quando não há pontuação
 function ganchoDaLegenda(legenda) {
@@ -384,6 +410,15 @@ function acionarIsaac(lead, mensagens, { motivo = '', resumo = '', urgencia = 'n
   registrar('info', 'monitorar', `Isaac acionado no Telegram: @${lead.username} · ${motivo}`);
   return true;
 }
+// Conta da peça para a reserva: a mesma extração e fórmula de ia.responderConversa, respeitando o limite de peças por lead
+async function contaDeReserva(msgs) {
+  try {
+    const feitos = msgs.filter((m) => m.minha && /custo real/i.test(m.texto || '') && /R\$/.test(m.texto || '')).length;
+    if (feitos >= calcMod.LIMITE_CALCULOS) return null;
+    const dados = await iaMod.extrairDadosPeca(msgs);
+    return calcMod.temDadosMinimos(dados) ? calcMod.calcular(dados) : null;
+  } catch { return null; }
+}
 async function gerarResposta(lead, historico) {
   const ultima = [...historico].reverse().find((m) => m.lado === 'lead');
   if (iaMod.disponivel()) {
@@ -401,6 +436,13 @@ async function gerarResposta(lead, historico) {
         const texto2 = await iaMod.responderConversa(conversa, [...msgs, { minha: 1, texto: `[instrução interna, não enviar: reescreva a resposta corrigindo: ${av.sugestao || av.motivo}. Versão reprovada: "${texto}"]` }], lead);
         const av2 = await iaMod.supervisionar({ tipo: 'resposta', texto: texto2, lead, historico });
         if (av2.aprovado) return { texto: texto2, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
+        // 11/10/2026: @dcem3d mandou "02hrs 26g" e a reserva pedia os números de novo. Se o lead já deu peso e
+        // horas, a reserva é a conta escrita em código (valores conferidos por construção), nunca o pedido de números.
+        const calcReserva = await contaDeReserva(msgs);
+        if (calcReserva) {
+          registrar('aviso', 'monitorar', `Réplica a @${lead.username} reprovada 2x; reserva com a conta da peça feita em código, PENDENTE para o Isaac revisar.`);
+          return { texto: iaMod.mensagemCalculoSegura(calcReserva, lead.nome), gerado_por: 'template', revisar: true };
+        }
         registrar('aviso', 'monitorar', `Réplica a @${lead.username} reprovada 2x; caindo para o template, PENDENTE para o Isaac revisar (não sai sozinha).`);
         // 05/10/2026: no autônomo o template saía APROVADO apesar do "revisar na fila" do log (@labjl3d recebeu
         // resposta numa conversa que o supervisor já tinha dado como encerrada). Reprovada 2x = decisão humana.
@@ -507,8 +549,9 @@ async function prospectar({ limite = 5 } = {}) {
         continue;
       }
       const status = cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
-      db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
-        .run(lead.id, lead.username, 'abordagem', ab.texto, `${q.motivo} · post ${post.permalink}${ab.supervisao ? ` · supervisor: ${ab.supervisao}` : ''}`, status, ab.gerado_por, agora());
+      const pri = prioridadeLead(lead, post);
+      db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em, prioridade) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(lead.id, lead.username, 'abordagem', ab.texto, `${q.motivo} · ${pri.texto} · post ${post.permalink}${ab.supervisao ? ` · supervisor: ${ab.supervisao}` : ''}`, status, ab.gerado_por, agora(), pri.pontos);
       marcarVariante(lead.id, ab.variante);
       leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
       resumo.abordagens++; vagas--;
@@ -542,7 +585,7 @@ async function prospectarInteracoes(cfg, vagas) {
     const ab = await gerarAbordagem(lead, { legenda: lead.texto_origem, origem: 'comentario', reel });
     if (ab.descartar) { resumo.descartados++; leads.atualizarLead(lead.id, { status: 'DESCARTADO', observacoes: `Agente: ${ab.motivo}` }); registrar('info', 'prospectar', `@${lead.username} (${lead.origem}) descartado pelo supervisor: ${ab.motivo}`); continue; }
     const status = cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
-    db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
+    db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em, prioridade) VALUES(?,?,?,?,?,?,?,?,9)')
       .run(lead.id, lead.username, 'abordagem', ab.texto, `interagiu com a gente (${lead.origem}${lead.origem_detalhe ? ` · ${lead.origem_detalhe}` : ''})`, status, ab.gerado_por, agora());
     leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
     resumo.abordagens++; vagas--;
@@ -858,20 +901,24 @@ function sanearEnviosPresos() {
 // Próximo envio aprovado. Réplicas e follow-ups saem direto; a ABORDAGEM espera o lead estar aquecido (seguido ou com post curtido
 // há aquecer_horas), salvo as criadas antes de a regra entrar no ar ou as que já esperaram aquecer_espera_max_h.
 function proximoEnvioAprovado(cfg) {
-  const ordem = "ORDER BY CASE e.tipo WHEN 'resposta' THEN 0 ELSE 1 END, e.criado_em LIMIT 1";
+  // 11/10/2026: depois das réplicas, o que espera há 72 h+ (nada apodrece na fila), então a prioridade medida (prioridadeLead;
+  // follow-up e envios antigos sem nota valem 3, o meio da escala 0–6) e por fim a ordem de chegada.
+  const limite72h = new Date(Date.now() - 72 * 3600000).toISOString().replace(/'/g, '');
+  const ordem = `ORDER BY CASE e.tipo WHEN 'resposta' THEN 0 ELSE 1 END, CASE WHEN e.criado_em < '${limite72h}' THEN 0 ELSE 1 END, COALESCE(e.prioridade, 3) DESC, e.criado_em LIMIT 1`;
   // Retomada aprovada fora de qui/sáb de manhã espera a próxima janela dela (fica na fila, não sai)
   const retomadaOk = retomadaLiberada(cfg) ? 1 : 0;
-  if (Number(cfg.aquecer) !== 1) return db.prepare(`SELECT e.* FROM envios e WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) ${ordem}`).get(retomadaOk);
+  const frioOk = dentroDaJanela(cfg.janela_frio) ? 1 : 0;
+  if (Number(cfg.aquecer) !== 1) return db.prepare(`SELECT e.* FROM envios e WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (e.tipo = 'resposta' OR ?) ${ordem}`).get(retomadaOk, frioOk);
   let desde = obterConfig('agente_aquecer_desde');
   if (!desde) { desde = agora(); definirConfig('agente_aquecer_desde', desde); }
   const aquecido = new Date(Date.now() - Number(cfg.aquecer_horas || 18) * 3600000).toISOString();
   const esperaMax = new Date(Date.now() - Number(cfg.aquecer_espera_max_h || 48) * 3600000).toISOString();
   return db.prepare(`SELECT e.* FROM envios e LEFT JOIN leads l ON l.id = e.lead_id
-    WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (
+    WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (e.tipo = 'resposta' OR ?) AND (
       e.tipo <> 'abordagem' OR e.criado_em < ? OR e.criado_em < ?
       OR (l.seguido_em IS NOT NULL AND l.seguido_em <= ?)
       OR EXISTS (SELECT 1 FROM engajamentos g WHERE g.username = l.username AND g.status = 'OK' AND g.criado_em <= ?)
-    ) ${ordem}`).get(retomadaOk, desde, esperaMax, aquecido, aquecido);
+    ) ${ordem}`).get(retomadaOk, frioOk, desde, esperaMax, aquecido, aquecido);
 }
 
 async function enviarPendentes() {
@@ -881,14 +928,14 @@ async function enviarPendentes() {
   if (!dentroDaJanela(cfg.janela)) return { pulado: `fora da janela ${cfg.janela}` };
   const hoje = enviadosFrioHoje();
   const proximo = proximoEnvioAprovado(cfg);
-  if (!proximo) { const n = db.prepare("SELECT COUNT(*) n FROM envios WHERE status='APROVADO'").get().n; return { pulado: n ? `${n} envio(s) esperando (abordagem aquecendo ou retomada fora de qui/sáb de manhã)` : 'fila vazia' }; }
+  if (!proximo) { const n = db.prepare("SELECT COUNT(*) n FROM envios WHERE status='APROVADO'").get().n; return { pulado: n ? `${n} envio(s) esperando (fora da janela a frio ${cfg.janela_frio}, abordagem aquecendo ou retomada fora de qui/sáb de manhã)` : 'fila vazia' }; }
   // Teto diário só para alcance a frio. Em 26/09/2026 duas réplicas ficaram 2 h e 7 h paradas porque o
   // teto de 15 tinha sido gasto em abordagens e follow-ups — lead que responde não pode esperar o dia virar.
   if (proximo.tipo === 'resposta') {
     const jaRespondidas = respostasHojeEnviadas();
     if (jaRespondidas >= cfg.resposta_max_dia) return { pulado: `teto de respostas atingido (${jaRespondidas}/${cfg.resposta_max_dia})` };
-  } else if (hoje >= cfg.max_dia) {
-    return { pulado: `limite diário atingido (${hoje}/${cfg.max_dia})` };
+  } else if (hoje >= tetoFrio(cfg)) {
+    return { pulado: `limite diário atingido (${hoje}/${tetoFrio(cfg)}, teto ${cfg.max_dia} × peso do dia)` };
   }
   const ultimo = ultimoEnvio();
   // Réplica espera bem menos que abordagem: a conversa está acontecendo agora.
@@ -916,7 +963,7 @@ async function enviarTodos() {
       while (true) {
         const proximo = db.prepare("SELECT * FROM envios WHERE status='APROVADO' AND (tipo <> 'retomada' OR ?) ORDER BY CASE tipo WHEN 'resposta' THEN 0 WHEN 'followup' THEN 1 ELSE 2 END, criado_em LIMIT 1").get(retomadaLiberada(cfg) ? 1 : 0);
         if (!proximo) { loteEmAndamento.parado = 'fila vazia'; break; }
-        if (proximo.tipo !== 'resposta' && enviadosFrioHoje() >= cfg.max_dia) { loteEmAndamento.parado = `teto diário (${cfg.max_dia}) atingido`; break; }
+        if (proximo.tipo !== 'resposta' && enviadosFrioHoje() >= tetoFrio(cfg)) { loteEmAndamento.parado = `teto diário (${tetoFrio(cfg)}) atingido`; break; }
         while (ocupado) await new Promise((r) => setTimeout(r, 2000));
         ocupado = 'enviar';
         try { await enviarUm(proximo, { forcar: true }); loteEmAndamento.enviados++; }
@@ -1069,6 +1116,8 @@ async function monitorar() {
       }
       if (ultima.lado !== 'lead') continue; // a última é nossa: nada a responder
       // Nunca responde mensagem automática (boas-vindas, ausência, confirmação): evita robô respondendo robô
+      // Só a ÚLTIMA bolha decide (11/10/2026): a @mad_3dpersonalizados mandou duas automáticas e depois, à mão, peso,
+      // horas e custo/hora. Barrar o bloco inteiro calaria um humano com números; não trocar por "algum balão é automático".
       if (pareceAutomatica(ultima.texto)) {
         registrar('info', 'monitorar', `@${lead.username}: última mensagem é automática ("${ultima.texto.slice(0, 80)}"); sem réplica.`);
         continue;
@@ -1412,6 +1461,7 @@ function status() {
     conta_errada: contaErrada.username ? { username: contaErrada.username, desde: contaErrada.desde } : null,
     ia: iaMod.disponivel(),
     enviados_hoje: enviadosHoje(),
+    teto_frio_hoje: tetoFrio(cfg),
     ultimo_envio: ultimoEnvio(),
     fila: tamanhoFila(),
     dentro_da_janela: dentroDaJanela(cfg.janela),

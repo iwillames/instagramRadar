@@ -131,7 +131,7 @@ function textoStatus() {
     '',
     `🤖 Agente: <b>${esc(c.modo)}</b>${s.ocupado ? ` (ocupado: ${esc(s.ocupado)})` : ''} · janela ${esc(c.janela)}`,
     `🌐 Chrome: ${s.navegador.conectado ? 'conectado' : '<b>desconectado</b>'}${s.conta_logada ? ` · @${esc(s.conta_logada)}` : ''}`,
-    `✉️ DMs hoje: <b>${s.enviados_hoje}/${c.max_dia}</b> · fila: ${s.fila.PENDENTE} p/ aprovar, ${s.fila.APROVADO} aprovadas`,
+    `✉️ DMs hoje: <b>${s.enviados_hoje}/${s.teto_frio_hoje ?? c.max_dia}</b> · fila: ${s.fila.PENDENTE} p/ aprovar, ${s.fila.APROVADO} aprovadas`,
     `💬 Respostas registradas hoje: ${respostasHoje ?? 0}`,
     `❤️ Curtidas: ${s.curtidas_hoje ?? 0}/${c.curtir_max_dia} · 💭 Comentários: ${s.comentarios_hoje ?? 0}/${c.comentar_max_dia} · ${Number(c.engajar) === 1 ? 'engajar ligado' : 'engajar <b>desligado</b>'}`,
     `➕ Seguidos hoje: ${s.seguidos_hoje ?? 0}/${c.seguir_max_dia} · ${Number(c.seguir) === 1 ? 'seguir ligado' : 'seguir <b>desligado</b>'}`,

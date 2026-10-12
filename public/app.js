@@ -942,7 +942,7 @@ async function carregarAgente() {
   $('#agente-kpis').innerHTML = [
     ['Modo', rotuloModo(c.modo), d.ocupado ? `ocupado: ${d.ocupado}` : (d.dentro_da_janela ? 'dentro da janela' : `fora da janela ${c.janela}`)],
     ['Chrome', d.navegador.conectado ? 'conectado' : 'fechado', d.conta_logada ? `@${d.conta_logada}` : 'sem login'],
-    ['Enviadas hoje', `${d.enviados_hoje}/${c.max_dia}`, d.ultimo_envio ? `última há ${relativo(d.ultimo_envio)}` : 'nenhuma ainda'],
+    ['Enviadas hoje', `${d.enviados_hoje}/${d.teto_frio_hoje ?? c.max_dia}`, d.ultimo_envio ? `última há ${relativo(d.ultimo_envio)}` : 'nenhuma ainda'],
     ['Fila', `${d.fila.PENDENTE} p/ aprovar`, `${d.fila.APROVADO} aprovadas aguardando envio`],
     ['Ciclos', d.ultimo_prospectar ? `prospectou há ${relativo(d.ultimo_prospectar)}` : 'nunca prospectou', d.ultimo_monitorar ? `leu respostas há ${relativo(d.ultimo_monitorar)}` : 'nunca leu respostas'],
     ['Seguindo leads', `${d.seguidos_hoje ?? 0}/${c.seguir_max_dia ?? 10} hoje`, `${d.a_seguir ?? 0} contatados ainda não seguidos`],
