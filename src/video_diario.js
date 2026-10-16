@@ -11,6 +11,7 @@
 const { db, agora, obterConfig, definirConfig } = require('./db');
 const orcamento = require('./orcamento');
 const serie = require('./serie_humor');
+const lara = require('./lara');
 
 let d = null; // dependências injetadas pelo servidor
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -71,6 +72,9 @@ async function executar({ forcar = false } = {}) {
   definirConfig(chaveTent, String(tentativas + 1));
   definirConfig('video_diario_ultima_tentativa', agora());
   try {
+    // Alternância (16/10/2026, o Isaac aprovou a Lara Layer): um dia a influenciadora da marca, no outro o BICO
+    const epLara = Number(cfg.video_diario_lara) === 1 && obterConfig('video_diario_ultimo_tipo') !== 'lara' ? lara.proximo() : null;
+    if (epLara) return await executarLara(epLara, cfg, hoje);
     if (!d.ia.disponivel()) throw new Error('IA indisponível');
     if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
     const modelo = cfg.video_diario_modelo || 'kling3_0_10s';
@@ -116,6 +120,7 @@ ${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
 
     // 4) vídeo — a partir daqui gasta crédito: marca o dia como feito para nunca gerar dois
     definirConfig('video_diario_ultimo', hoje);
+    definirConfig('video_diario_ultimo_tipo', 'bico');
     if (episodio) serie.marcarUsado(episodio.chave, { dia: hoje });
     const videoId = d.criarVideo({ tema: `Diário · ${roteiro.tema}`, prompt_imagem: `${roteiro.prompt_imagem}${roteiro.versao_clara ? ' LIGHT version: white/light-grey background, orange accents.' : ''}`, prompt_video: roteiro.prompt_video, modelo });
     const inicio = Date.now(); let video = null;
@@ -143,6 +148,55 @@ ${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
     log('erro', `Vídeo diário falhou: ${e.message}`);
     return { erro: e.message };
   } finally { emExecucao = false; }
+}
+
+// Episódio da Lara Layer (src/lara.js). Episódio já gerado e aprovado entra pronto, sem crédito; os outros saem
+// do quadro feito a partir da referência dela (mantém o rosto) e do Wan 2.7. Daí em diante é o mesmo caminho do
+// diário: agenda o Instagram no horário fixo, prévia no Telegram com botão de cancelar, TikTok manual depois.
+async function executarLara(ep, cfg, hoje) {
+  if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
+  let videoId;
+  if (ep.video_url) {
+    const r = db.prepare(`INSERT INTO videos(tema, prompt_imagem, prompt_video, modelo, imagem_url, video_url, status, etapa, criado_em, atualizado_em)
+      VALUES(?,?,?,?,?,?,'PRONTO',NULL,?,?)`).run(`Lara · ${ep.titulo}`, null, null, 'wan2_7 (MCP)', lara.IMAGEM_URL, ep.video_url, agora(), agora());
+    videoId = Number(r.lastInsertRowid);
+    definirConfig('video_diario_ultimo', hoje);
+    definirConfig('video_diario_ultimo_tipo', 'lara');
+    log('info', `Lara Layer: episódio "${ep.titulo}" (já gerado e aprovado; sem crédito)`);
+  } else {
+    const custo = 13; // Wan 2.7 de 8 s (12) + quadro (0,25)
+    const orc = await orcamento.checar(d.hfMcp, custo, { ehDiario: true });
+    if (!orc.ok) { log('aviso', `Lara adiada pelo orçamento: ${orc.motivo}`); avisar(`💳 <b>Vídeo diário (Lara) adiado</b>
+${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
+    // a partir daqui gasta crédito: marca o dia para nunca gerar dois
+    definirConfig('video_diario_ultimo', hoje);
+    definirConfig('video_diario_ultimo_tipo', 'lara');
+    log('info', `Lara Layer: gerando "${ep.titulo}" (~${custo} créditos)`);
+    avisar(`🎬 <b>Vídeo diário</b> começou
+Lara Layer: <b>${esc(ep.titulo)}</b> · ~${custo} créditos`);
+    videoId = d.criarVideo({ tema: `Lara · ${ep.titulo}`, prompt_imagem: lara.promptImagem(ep), prompt_video: lara.promptVideo(ep), modelo: lara.MODELO, semIa: true, referencias: [lara.REFERENCIA] });
+    const inicio = Date.now(); let v = null;
+    while (Date.now() - inicio < 35 * 60000) {
+      await dormir(20000);
+      v = d.obterVideo(videoId);
+      if (v && v.status !== 'GERANDO') break;
+    }
+    orcamento.registrarGasto(custo);
+    if (!v || v.status !== 'PRONTO') throw new Error(`vídeo da Lara #${videoId} não ficou pronto (${v ? `${v.status}: ${v.erro || ''}` : 'tempo esgotado'})`);
+  }
+  const video = d.obterVideo(videoId);
+  const quando = horarioPublicacao(cfg);
+  const pub = await d.publicarReelNosDois(videoId, { legenda: ep.legenda, titulo_tiktok: ep.titulo_tiktok, agendar_para: quando.toISOString(), publicar_agora: false });
+  db.prepare('UPDATE publicacoes SET tiktok_titulo=? WHERE id=?').run(ep.titulo_tiktok, pub.id);
+  definirConfig(`video_diario_pub_${hoje}`, String(pub.id));
+  lara.marcarUsado(ep.chave, { dia: hoje, video_id: videoId, pub_id: pub.id });
+  log('info', `Lara Layer #${videoId} pronta e agendada (publicação #${pub.id}) para ${quando.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} no Instagram; TikTok em seguida`);
+  const previa = `🎬 <b>Vídeo diário pronto · Lara Layer</b> · ${esc(ep.titulo)}
+Sai às <b>${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> no Instagram e em seguida no TikTok.
+
+${esc(String(ep.legenda).slice(0, 600))}`;
+  try { await d.telegram.enviarMidia('video', video.video_url, previa.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar a publicação de hoje', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
+  return { ok: true, lara: ep.chave, video: videoId, publicacao: pub.id, horario: quando.toISOString() };
 }
 
 // Depois que o Instagram publica o vídeo diário, leva ao TikTok e confirma os dois links
@@ -176,6 +230,7 @@ function estado() {
     publicacao_hoje: pubId ? d.obterPublicacao(pubId) : null,
     campeao: temaCampeao(),
     serie: { proximo: serie.proximo(), fila: serie.fila() },
+    lara: { ligada: Number(cfg.video_diario_lara) === 1, vez_dela: Number(cfg.video_diario_lara) === 1 && obterConfig('video_diario_ultimo_tipo') !== 'lara', proximo: lara.proximo(), fila: lara.fila() },
   };
 }
 

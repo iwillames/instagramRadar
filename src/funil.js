@@ -12,8 +12,8 @@ const todos = (sql, ...a) => { try { return db.prepare(sql).all(...a); } catch {
 const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 1000) / 10) : 0);
 const LINK = "(e.texto LIKE '%wilprintflow.com.br%' OR e.texto LIKE '%wilprintflowapp.online%')";
 
-// Cadastros reais no app (contagem por dia, sem dado pessoal). O Radar não tem acesso ao banco do app: quem atualiza é a
-// sessão do Claude, pelo conector da Lovable (SELECT de contagem em auth.users), via POST /api/funil/cadastros.
+// Cadastros reais no app (contagem por dia, sem dado pessoal). Desde 16/10/2026 chegam sozinhos a cada 30 min pela
+// função radar-metricas do app (src/app_metricas.js). POST /api/funil/cadastros continua valendo para a sessão do Claude.
 // Desde 05/10/2026 os links do Direct levam utm_campaign=<username do lead>, que o app grava em profiles.origem_cadastro.
 // A mesma sessão manda `do_direct` (lista de usernames que se cadastraram) e o lead vira TRIAL sozinho (ver marcarTrials).
 // Consulta no conector: SELECT origem_cadastro->>'utm_campaign' AS username, created_at::date AS dia FROM profiles
@@ -21,7 +21,10 @@ const LINK = "(e.texto LIKE '%wilprintflow.com.br%' OR e.texto LIKE '%wilprintfl
 function cadastrosApp({ dias = 30 } = {}) {
   let bruto = null; try { bruto = JSON.parse(obterConfig('funil_cadastros_app') || 'null'); } catch { bruto = null; }
   if (!bruto || !bruto.por_dia) return null;
-  const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
+  // Mesma janela da Visão geral (app_metricas): os últimos `dias` dias civis de São Paulo, hoje incluído.
+  // Antes contava dias+1 em UTC, e o Funil mostrava 5 cadastros onde a Visão geral mostrava 3.
+  const desde = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date(Date.now() - (dias - 1) * 86400000));
   const porDia = Object.entries(bruto.por_dia).filter(([d]) => d >= desde).sort((a, b) => b[0].localeCompare(a[0])).map(([dia, n]) => ({ dia, cadastros: Number(n) || 0 }));
   return { total: porDia.reduce((s, x) => s + x.cadastros, 0), por_dia: porDia, atualizado_em: bruto.atualizado_em, dias };
 }

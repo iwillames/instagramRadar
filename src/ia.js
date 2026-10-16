@@ -200,6 +200,22 @@ const REGRAS_SOCIAL = `Regras de vídeo curto e legenda:
 - sem isca de engajamento vazia ("Concorda?", "Leia de novo"); se pedir comentário, que seja uma pergunta real e concreta sobre a rotina do maker;
 - link nunca no corpo da legenda do Instagram (derruba o alcance): o CTA é "link da bio".`;
 
+// Regras resumidas das skills pricing e onboarding (marketingskills, instaladas em 16/10/2026 a pedido do Isaac).
+// Preço: o valor se mede no que o lead perde (a conta da peça dele, a alternativa que ele usa hoje), nunca em desconto.
+const REGRAS_PRECO = `Quando o lead perguntar o preço, disser que achou caro ou comparar com a planilha/caderno dele:
+- se PERGUNTOU quanto custa: o preço vai na primeira frase (R$ 45 por mês, sem fidelidade, 14 dias grátis sem cartão), sem pedir desculpa por ele; o link depois do preço é o do cadastro se ele já recebeu aqui a conta de uma peça, e o do site se ainda não;
+- se disse que ACHOU CARO: não repita o preço (ele já sabe); vá direto ao valor;
+- valor é o que ELE perde, nunca o nosso custo nem concorrente: se ele já recebeu aqui a conta de uma peça, lembre a diferença daquela conta copiando os valores exatamente como estão na conversa (não multiplique, não projete por mês, não crie valor novo); sem conta feita, cite o que a planilha costuma deixar de fora (energia, desgaste da máquina, falha, purga), sem citar outro valor em reais além dos R$ 45;
+- uma frase de valor basta; desconto, plano anual ou condição especial não existem (pedido de negociação é com o Isaac);
+- quem diz que a planilha/método funciona e ainda não recebeu conta aqui: respeite o método e siga a CONTA NO DIRECT (peça os números de UMA peça para comparar com a planilha dele), sem link.`;
+
+// Ativação de quem já tem conta (skill onboarding): o caminho mínimo até o valor, um passo por mensagem.
+const REGRAS_ATIVACAO = `Lead que já tem conta ou está testando (disse que fez o cadastro, entrou no sistema ou está testando):
+- o objetivo é ele ver dentro do sistema o custo real de UMA peça que ele já vende; o caminho mínimo é cadastrar a impressora (valor pago, vida útil, potência), depois o filamento, depois o primeiro orçamento com essa peça;
+- diga só o PRÓXIMO passo desse caminho, de forma concreta, e pergunte em que ponto ele parou ou o que travou;
+- se ele contar uma dúvida ou problema de uso, responda a ela primeiro; erro do sistema ou dúvida fora dos fatos do produto: diga que vai confirmar e volta;
+- quem já tem conta não recebe o link do cadastro; não ofereça chamada nem configurar por ele (o próprio sistema guia o cadastro).`;
+
 async function mensagemAbordagem(lead, contexto = '', variante = 'A') {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const resp = await obterCliente().messages.create({
@@ -233,11 +249,20 @@ const ESQUEMA_SUPERVISAO = {
   required: ['aprovado', 'lead_e_cliente', 'problemas', 'motivo', 'sugestao'],
   additionalProperties: false,
 };
-async function supervisionar({ tipo, texto, lead, contexto = '', historico = [], variante = 'A' }) {
+async function supervisionar({ tipo, texto, lead, contexto = '', historico = [], variante = 'A', calculo = null }) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const criterios = tipo === 'resposta'
-    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se o lead contou como calcula o preço ou disse que já tem método, o próximo passo CERTO é pedir os números de UMA peça dele (peso, horas e quanto cobra) para fazer a conta ali no Direct, SEM link — APROVE isso, e REPROVE réplica que manda link da calculadora para esse lead em vez de pedir os números; se o lead mandou peso e horas de uma peça, a réplica traz a conta que o SISTEMA fez em código com a fórmula da calculadora (o que ele não informou, como tarifa ou preço do filamento, entra com valor padrão estimado): esses valores em R$ são conferidos em código antes do envio, então NÃO reprove por citar o custo real, o preço que ele cobra, o lucro/prejuízo ou por faltar parâmetro — avalie só tom, clareza e próximo passo (/cadastro com os 14 dias); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa dar um próximo passo com UM dos três links permitidos: https://wilprintflowapp.online/cadastro (quem recebeu a conta de uma peça ou diz que quer testar), https://wilprintflow.com.br (quem pergunta preço ou quer ver o produto) ou https://wilprintflowapp.online/calculadora (quem prefere calcular sozinho); com site ou cadastro, citar os 14 dias sem cartão; REPROVE qualquer outro link, em especial listawillprintflow.com.br, e REPROVE réplica que descreve o sistema inteiro em vez de propor o passo pequeno; afirma só o que está nos fatos do produto (R$ 45 por mês e 14 dias grátis sem cartão SÃO fatos permitidos; REPROVE qualquer outro preço, desconto ou condição, e REPROVE preço citado sem o lead ter perguntado ou demonstrado interesse em contratar); sem inventar prazo, integração ou recurso; curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (números de uma peça / teste grátis; nunca ofereça chamada ou atendimento do Isaac por iniciativa própria); português natural.`
+    ? `Critérios para RÉPLICA no Direct: responde diretamente ao que o lead perguntou/disse — se a última mensagem do lead tem uma PERGUNTA, a resposta a ela precisa estar na primeira ou segunda frase (REPROVE réplica que devolve outra pergunta sem responder); se o lead contou como calcula o preço ou disse que já tem método, o próximo passo CERTO é pedir os números de UMA peça dele (peso, horas e quanto cobra) para fazer a conta ali no Direct, SEM link — APROVE isso, e REPROVE réplica que manda link da calculadora para esse lead em vez de pedir os números; se o lead mandou peso e horas de uma peça, a réplica traz a conta que o SISTEMA fez em código com a fórmula da calculadora (o que ele não informou, como tarifa ou preço do filamento, entra com valor padrão estimado): esses valores em R$ são conferidos em código antes do envio, então NÃO reprove por citar o custo real, o preço que ele cobra, o lucro/prejuízo ou por faltar parâmetro — avalie só tom, clareza e próximo passo (/cadastro com os 14 dias); valores em R$ que já estão numa mensagem NOSSA anterior com a conta da peça podem ser repetidos exatamente, mas REPROVE valor novo (multiplicação, projeção por mês, estimativa); se ele perguntou como funciona, pediu detalhe/preço ou mostrou interesse, a réplica precisa dar um próximo passo com UM dos três links permitidos: https://wilprintflowapp.online/cadastro (quem recebeu a conta de uma peça ou diz que quer testar), https://wilprintflow.com.br (quem pergunta preço ou quer ver o produto) ou https://wilprintflowapp.online/calculadora (quem prefere calcular sozinho); com site ou cadastro, citar os 14 dias sem cartão; quem disse que JÁ TEM CONTA ou está testando não recebe link de cadastro: o próximo passo é o próximo cadastro dentro do sistema (impressora → filamento → primeiro orçamento), e isso basta como próximo passo; REPROVE qualquer outro link, em especial listawillprintflow.com.br, e REPROVE réplica que descreve o sistema inteiro em vez de propor o passo pequeno; afirma só o que está nos fatos do produto (R$ 45 por mês e 14 dias grátis sem cartão SÃO fatos permitidos; REPROVE qualquer outro preço, desconto ou condição, e REPROVE preço citado sem o lead ter perguntado ou demonstrado interesse em contratar); sem inventar prazo, integração ou recurso; curta (até 450 caracteres); humana, sem parecer robô; termina com pergunta ou próximo passo claro (números de uma peça / teste grátis / próximo cadastro no sistema; nunca ofereça chamada ou atendimento do Isaac por iniciativa própria); português natural; REPROVE sempre texto que fala SOBRE a conversa (análise, plano, "não há o que enviar", instrução) em vez de ser a própria mensagem para o lead; se NÓS já pedimos os números de uma peça antes nesta conversa (está no histórico) e ele não mandou completo, o próximo passo CERTO é o link de /cadastro ou da calculadora: APROVE, e REPROVE pedir os números (ou "faltou o peso") de novo; quando o lead recusou com educação ou disse que já tem método e não quer, REPROVE insistência (pedir números de novo, empurrar teste): o certo é um agradecimento curto ou nada.\n\n${REGRAS_PRECO}\n\n${REGRAS_ATIVACAO}`
+    : tipo === 'trial'
+    ? `Critérios para ACOMPANHAMENTO DE TESTE (a pessoa está no teste grátis e AUTORIZOU o contato pelo Direct): (1) REPROVE qualquer cobrança, pressão, urgência falsa, desconto ou tom de vendedor insistente; REPROVE vigilância, que é citar o que a pessoa fez ou deixou de fazer DENTRO do sistema ("vi que você não cadastrou…", "você fez 3 orçamentos"); dizer que ela está no teste e em que fase (começo, metade, reta final) é permitido; uma dica curta do próximo passo, dita como sugestão, também é permitida e não é "tom de instrutor"; (2) só fatos do produto e do contexto do teste informado; nenhum link; (3) a pergunta ligada ao toque informado no contexto: T1 = como está / se travou (com o próximo passo em uma frase se ainda não chegou ao primeiro orçamento), uma pergunta; T2 = como está sendo e o que queria fazer no sistema e ainda não dá, pode ser uma pergunta em duas partes; T3 = o que achou do valor de R$ 45 por mês e se quer continuar; T4 = depois do fim do teste, o que faltou, sem pressão; (4) curta (até 400 caracteres); no T1 assinada "— Isaac" e com quem fala ("Isaac, do WilPrintFlow") no começo, salvo se já houver conversa anterior; (5) humana, sem marcas de IA; REPROVE texto que fala sobre a conversa em vez de ser a mensagem. Funcional vale mais que perfeito: não reprove por estilo uma mensagem que já cumpre 1 a 4.\n\n${REGRAS_TRIAL}`
     : `Critérios para ABORDAGEM (primeira DM): ${regrasDm(variante)}\nAlém disso: o lead precisa ser cliente potencial (imprime em 3D E vende); o gancho precisa corresponder a algo real do perfil/post informado; não pode repetir o mesmo texto genérico ("dá pra ver que vocês vendem de verdade") sem detalhe concreto; sem link; assinatura presente.`;
+  // 16/10/2026: o Haiku reprovava a conta da peça "por faltar tarifa" mesmo com o critério acima, e a réplica
+  // ia para a fila do Isaac. Agora ele recebe a conta feita em código, com os valores já conferidos.
+  const blocoCalculo = calculo && calculo.parcial
+    ? `\nCONTA PARCIAL FEITA PELO SISTEMA (o lead deu só as horas): máquina + energia + falhas dessas ${calculo.entradas.horas} h = ${calcMod.brl(calculo.real)} (máquina ${calcMod.brl(calculo.maquina)}, energia ${calcMod.brl(calculo.energia)}, falhas ${calcMod.brl(calculo.falha)}), conferidos em código; NÃO reprove por eles nem por faltar o peso.\n`
+    : calculo
+    ? `\nCONTA FEITA PELO SISTEMA (em código, com a fórmula da calculadora; os valores em R$ do texto já foram conferidos contra ela; NÃO reprove por eles nem por faltar tarifa, preço do filamento ou outro parâmetro, que entram com valor padrão):\n${calcMod.blocoParaIA(calculo)}\n`
+    : '';
   const resp = await obterCliente().messages.create({
     model: config.ia.modeloLeve,
     max_tokens: 1024,
@@ -247,6 +272,7 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
       role: 'user',
       content: `${criterios}\n\nPERFIL DO LEAD:\n${JSON.stringify({ username: lead.username, nome: lead.nome, bio: lead.biografia, seguidores: lead.seguidores, conta_profissional: lead.eh_business === 1, origem: lead.origem, post_ou_contexto: contexto }, null, 1)}\n`
         + (historico.length ? `\nCONVERSA ATÉ AQUI:\n${historico.map((m) => `${m.lado === 'nos' ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n')}\n` : '')
+        + blocoCalculo
         + `\nTEXTO A AVALIAR:\n"""${texto}"""`,
     }],
   });
@@ -310,28 +336,80 @@ function mensagemCalculoSegura(r, nome) {
   return `${ola}fiz a conta aqui com os seus números: só o filamento dá ${calcMod.brl(r.filamento)}, mas o custo real da peça é ${calcMod.brl(r.real)} — ${r.diff_pct}% a mais, contando purga, energia, desgaste da máquina e as falhas. Com ${r.entradas.margem_pct}% de margem, o preço de venda fica ${calcMod.brl(r.venda)}. ${fim}`;
 }
 
-async function responderConversa(conversa, mensagens, lead) {
+// Conversa com quem está no TESTE GRÁTIS e autorizou o Direct (16/10/2026, pedido do Isaac): ouvir a experiência
+// e seguir até a venda sem forçar e sem espantar.
+const REGRAS_TRIAL = `Conversa com quem está no TESTE GRÁTIS do WilPrintFlow e autorizou o contato pelo Direct no cadastro:
+- objetivo: saber como está a experiência e, sem forçar, chegar à assinatura; a pessoa não pode se sentir cobrada nem vigiada (não diga que "viu" o que ela fez dentro do sistema; fale do passo, não do monitoramento);
+- uma pergunta por mensagem, curta, no tom de quem quer ouvir; agradeça o que ela contar;
+- ao longo da conversa, nunca tudo de uma vez: como está sendo usar o sistema; o que achou das funções que já usou; o que achou do valor (R$ 45 por mês, sem fidelidade); se tem algo que ela queria muito usar e o sistema ainda não tem; o que melhoraria a experiência;
+- se ela travou num passo, ajude primeiro com o próximo passo (impressora → filamento → primeiro orçamento) e só depois pergunte opinião;
+- crítica ou pedido de função: agradeça e diga que vai direto para o Isaac (é verdade: fica registrado e ele recebe); não prometa que vai existir nem prazo;
+- perto do fim do teste, se ela gostou: para continuar é R$ 45 por mês, sem fidelidade; pergunte se quer seguir; quem quiser assinar é passado ao Isaac; nunca pressão, urgência falsa ou desconto;
+- se os DADOS DO TESTE trouxerem e-mails já recebidos, não repita o que o e-mail disse (a pessoa já leu a dica ou a pergunta): no Direct, siga por outro ângulo, mais de conversa ("deu certo?", "travou em algo?");
+- sem link (ela já tem conta); português natural, no máximo um emoji.`;
+
+// Texto que fala SOBRE a conversa em vez de falar COM o lead (análise, plano, "nenhuma mensagem para enviar").
+// 16/10/2026: um desses passou no supervisor; nunca pode sair como DM.
+function pareceMeta(t) {
+  const s = String(t || '').trim();
+  if (!s) return false;
+  return /^(nenhuma (mensagem|resposta)|n[aã]o (h[aá]|tem) (nada|o que)( a)? (responder|enviar|dizer)|sem (necessidade de )?(resposta|r[eé]plica)|n[aã]o (vou|precisa|devo|é preciso) (responder|enviar|mandar))/i.test(s)
+    || /(se (ela|ele) voltar|a pergunta [ée] s[oó] esta|qualquer resposta a mais seria|mensagem para enviar agora|\[instru[cç][aã]o interna)/i.test(s);
+}
+
+// Conta de peça que NÓS já mandamos (a instrução interna da 2ª rodada do supervisor não conta)
+const ehContaNossa = (m) => Boolean(m.minha) && /custo real/i.test(m.texto || '') && /R\$/.test(m.texto || '') && !String(m.texto || '').startsWith('[instrução interna');
+// Só o que veio depois da última conta mandada pode trazer uma peça NOVA. 16/10/2026: com peso e horas na conversa,
+// toda réplica seguinte refazia a mesma conta, até para "quanto custa?", e ignorava a pergunta.
+function mensagensParaConta(mensagens) {
+  const lista = mensagens || [];
+  let ultima = -1;
+  lista.forEach((m, i) => { if (ehContaNossa(m)) ultima = i; });
+  return lista.slice(ultima + 1);
+}
+
+// `saida` (opcional) recebe a conta feita, para o supervisor saber que os valores em R$ são do sistema.
+async function responderConversa(conversa, mensagens, lead, saida = {}) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const historico = (mensagens || []).slice(-12).map((m) => `${m.minha ? 'EU (WilPrintFlow)' : `LEAD (@${conversa.participante_username || '?'})`}: ${m.texto}`).join('\n');
   // Entregar valor antes de pedir qualquer coisa: se o lead deu peso e tempo da peça, o número sai pronto
   // na resposta. A conta é feita aqui, no código, com a fórmula da calculadora do app; a IA só escreve o texto.
   // Limite do Isaac (26/09/2026): o Direct não vira calculadora de graça. Duas peças por lead;
   // quem insistir recebe o link da calculadora, que faz quantas quiser sem ocupar o agente.
-  const calculosFeitos = (mensagens || []).filter((m) => m.minha && /custo real/i.test(m.texto || '') && /R\$/.test(m.texto || '')).length;
+  const calculosFeitos = (mensagens || []).filter(ehContaNossa).length;
+  const novas = mensagensParaConta(mensagens);
+  // Só conta pedido feito numa RÉPLICA (depois da 1ª mensagem dele): a pergunta da abordagem não é o pedido da conta
+  const primeiraDoLead = (mensagens || []).findIndex((m) => !m.minha);
+  const jaPediuNumeros = primeiraDoLead >= 0 && (mensagens || []).slice(primeiraDoLead + 1).some((m) => m.minha && !ehContaNossa(m)
+    && !String(m.texto || '').startsWith('[instrução interna') && /peso|gramas|horas de impress|quanto (voc[eê] )?cobra/i.test(m.texto || ''));
   let calc = null, blocoCalc = '';
   if (calculosFeitos >= calcMod.LIMITE_CALCULOS) {
     blocoCalc = `\n\nLIMITE DE CÁLCULO: este lead já recebeu ${calculosFeitos} peças calculadas aqui no Direct. NÃO calcule mais nenhuma peça e NÃO cite nenhum valor em reais desta vez. Diga, sem soar ríspido, que para calcular várias peças a nossa calculadora resolve na hora, de graça e sem cadastro (mande o link dela), e que dentro do sistema esse cálculo sai sozinho em cada pedido, com o histórico guardado. Termine com uma pergunta sobre a operação dele.`;
-  } else try {
-    const dados = await extrairDadosPeca(mensagens);
+  } else if (novas.some((m) => !m.minha)) try {
+    const dados = await extrairDadosPeca(novas);
     if (calcMod.temDadosMinimos(dados)) {
       calc = calcMod.calcular(dados);
       blocoCalc = `\n\nENTREGA DE VALOR: o lead deu os dados de uma peça dele. Entregue o número NESTA mensagem, antes de qualquer link: é isso que mostra o valor do sistema. Depois convide para o teste grátis com https://wilprintflowapp.online/cadastro ("no sistema essa conta sai sozinha em cada pedido"), com "14 dias grátis, acesso completo, sem cartão".\n${calcMod.blocoParaIA(calc)}`;
+    } else if (Number(dados.horas) > 0 && jaPediuNumeros) {
+      // Só as horas (sem o peso): máquina + energia dessas horas já é um número dele, sem pedir mais nada
+      calc = { ...calcMod.calcular({ ...dados, peso_g: 0 }), parcial: true };
+      blocoCalc = `\n\nCONTA PARCIAL: o lead deu as horas (${calc.entradas.horas} h) mas não o peso. Entregue NESTA mensagem o custo de máquina e energia dessas horas, já com a margem de falha: ${calcMod.brl(calc.real)} (máquina ${calcMod.brl(calc.maquina)}, energia ${calcMod.brl(calc.energia)}, falhas ${calcMod.brl(calc.falha)}, valores estimados de custo/hora e tarifa), e diga que o filamento entra por cima disso. NÃO peça o peso de novo. Próximo passo: https://wilprintflowapp.online/cadastro ("no sistema você coloca o peso e a conta sai completa em cada pedido"), com "14 dias grátis, acesso completo, sem cartão".`;
     }
   } catch (e) { calc = null; blocoCalc = ''; }
+  // 16/10/2026: 26 conversas pararam depois de pedirmos "peso, horas e quanto cobra"; várias mandaram só parte
+  // ("4 horas", "72 h num lote de 30") e o agente pediu de novo. O pedido de números vale UMA vez por conversa.
+  if (!blocoCalc && jaPediuNumeros) {
+    blocoCalc = '\n\nVOCÊ JÁ PEDIU OS NÚMEROS DE UMA PEÇA NESTA CONVERSA e ele não mandou completo. NÃO peça de novo (nem "faltou o peso"). Responda ao que ele disse, aproveite o número que ele deu se der, e dê o próximo passo com link: https://wilprintflowapp.online/cadastro ("lá você coloca peso e horas e a conta sai sozinha em cada pedido"), com "14 dias grátis, acesso completo, sem cartão"; ou a calculadora https://wilprintflowapp.online/calculadora se ele preferir fazer a conta sozinho. Exceção: se ele recusou ou encerrou, siga a regra (6).';
+  }
+  if (lead && lead.__atrasada) blocoCalc += '\n\nATRASO: esta mensagem dele ficou dias sem resposta nossa. Comece com um pedido de desculpa curto e natural pela demora (sem explicar o motivo) e siga normalmente.';
+  // Quem está no teste e autorizou o Direct: a conversa segue as regras do acompanhamento, com o estágio do teste
+  const blocoTrial = lead && lead.__trial
+    ? `\n\n${REGRAS_TRIAL}\nDADOS DO TESTE DESTA PESSOA (use só para escolher o próximo passo; não recite): ${JSON.stringify(lead.__trial)}`
+    : '';
   const resp = await obterCliente().messages.create({
     model: config.ia.modelo,
     max_tokens: 1024,
-    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${ESCRITA_HUMANA}`,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${REGRAS_PRECO}\n\n${REGRAS_ATIVACAO}${blocoTrial}\n\n${ESCRITA_HUMANA}`,
     output_config: { effort: config.ia.effort },
     messages: [{
       role: 'user',
@@ -341,6 +419,7 @@ async function responderConversa(conversa, mensagens, lead) {
         + '(2) Só depois ligue isso à dor dele (custo real, hora-máquina, refugo, fila de pedidos). '
         + '(3) Dê o PRÓXIMO PASSO MENOR POSSÍVEL: se ele disse como calcula hoje ou que já tem método, peça os números de UMA peça que ele vende (peso, horas de impressão e quanto cobra) para você fazer a conta aqui, SEM link (seção CONTA NO DIRECT); depois que ele recebeu a conta, o cadastro (/cadastro); o cadastro direto também para quem disser que quer testar; o site para quem perguntar preço ou quiser ver o produto; a calculadora só para quem preferir calcular sozinho. Quando o link for o do cadastro ou o do site, cite "14 dias grátis, acesso completo, sem cartão". Não descreva o sistema inteiro: uma frase sobre o que ele resolve basta. '
         + '(5) Se o lead pedir para falar com uma pessoa, pedir ligação, telefone, WhatsApp ou reunião, ou disser que quer fechar/negociar: diga que o Isaac, fundador do WilPrintFlow, vai falar com ele pessoalmente aqui no Direct em breve e pergunte o melhor horário. Nunca informe telefone, e-mail ou WhatsApp, e não marque horário por conta própria. '
+        + '(6) Se a última mensagem do lead só agradece, se despede ou recusa com educação, sem pergunta, e qualquer resposta a mais soaria insistência, responda exatamente SEM_RESPOSTA e nada mais. Fora isso, o que você escrever é a própria mensagem que vai para o lead: nunca comente a conversa nem explique o que faria. '
         + '(4) Termine com UMA pergunta aberta sobre a operação dele — se a mensagem pede os números de uma peça, ESSE pedido é a pergunta final; não acrescente outra. Se ele perguntar quanto custa, responda direto com o preço da seção PREÇO (R$ 45 por mês, 14 dias grátis sem cartão) antes de qualquer outra coisa. Nunca invente outro preço, desconto, prazo, integração ou recurso; se não souber, diga que confirma e volta.\n\n'
         + `Dados do lead: ${JSON.stringify({ nome: lead && lead.nome, bio: lead && lead.biografia, segmento: lead && lead.ia_segmento, seguidores: lead && lead.seguidores })}\n\nConversa até aqui:\n${historico}`
         + blocoCalc,
@@ -377,7 +456,37 @@ async function responderConversa(conversa, mensagens, lead) {
     }
     if (!conf.ok) texto = mensagemCalculoSegura(calc, lead && lead.nome);
   }
+  saida.calc = calc;
   return texto;
+}
+
+// Mensagem de acompanhamento de teste (trabalhador; o supervisor é supervisionar({ tipo: 'trial' })).
+const TOQUES_TRIAL = {
+  T1: 'PRIMEIRA mensagem de acompanhamento, em três frases curtas: (1) quem fala e por quê: "aqui é o Isaac, do WilPrintFlow" e que é sobre o teste que a pessoa começou (se já houver conversa anterior com ela, sem se reapresentar, só retome); (2) se ela ainda não chegou ao primeiro orçamento, o próximo passo do caminho em UMA frase simples, como sugestão ("se quiser começar, …"), sem explicar fórmula; se já está usando, pule esta frase; (3) UMA pergunta: como está sendo ou se travou em algo. 180 a 320 caracteres. Termine com "— Isaac".',
+  T2: 'Segunda mensagem, no meio do teste. Uma pergunta em duas partes ligadas: como está sendo usar o sistema e se tem alguma coisa que ela queria muito fazer nele e ainda não dá. Pode dizer que está na metade do teste; não cite o que ela fez ou deixou de fazer dentro do sistema. Até 300 caracteres, sem assinatura.',
+  T4: 'O teste terminou há poucos dias e a pessoa não continuou. Sem pressão: pergunte com leveza o que faltou para o sistema servir para ela; se ela quiser voltar, a assinatura é R$ 45 por mês, sem fidelidade (diga só se couber naturalmente). Até 300 caracteres, sem assinatura.',
+  T3: 'Reta final do teste. Pergunte com leveza o que ela achou do valor (R$ 45 por mês, sem fidelidade) e se quer continuar; se algo impedir, o que melhoraria. Não diga quantos dias faltam (soa contagem regressiva). Sem pressão, sem urgência falsa, sem desconto. Até 350 caracteres, sem assinatura.',
+};
+async function mensagemTrial({ lead, trial, toque, historico = [], correcao = '', reprovado = '' }) {
+  if (!disponivel()) throw new Error(motivoIndisponivel());
+  const conversa = historico.slice(-10).map((m) => `${m.lado === 'nos' ? 'NÓS' : 'PESSOA'}: ${m.texto}`).join('\n');
+  const resp = await obterCliente().messages.create({
+    model: config.ia.modelo,
+    max_tokens: 1024,
+    system: `${SISTEMA}\n\n${FATOS_PRODUTO}\n\n${REGRAS_ATIVACAO}\n\n${REGRAS_TRIAL}\n\n${ESCRITA_HUMANA}`,
+    output_config: { effort: config.ia.effort },
+    messages: [{
+      role: 'user',
+      content: `Escreva UMA mensagem de Direct para @${lead.username}${lead.nome ? ` (${lead.nome})` : ''}, que está no teste grátis e autorizou o contato.\n`
+        + `TOQUE ${toque}: ${TOQUES_TRIAL[toque]}\n`
+        + `DADOS DO TESTE (para escolher o passo; não recite): ${JSON.stringify(trial)}\n`
+        + (conversa ? `CONVERSA ANTERIOR NO DIRECT:\n${conversa}\n` : 'Ainda não há conversa com essa pessoa no Direct.\n')
+        + (correcao ? `\nA versão abaixo foi reprovada pelo revisor. Corrija: ${correcao}\nVersão reprovada: """${reprovado}"""\n` : '')
+        + '\nResponda apenas com a mensagem, sem título nem comentários.',
+    }],
+  });
+  if (resp.stop_reason === 'refusal') throw new Error('A IA recusou escrever a mensagem.');
+  return textoResposta(resp).trim();
 }
 
 async function resumoExecutivo(relatorio) {
@@ -575,4 +684,4 @@ DOR:\n${JSON.stringify(dor, null, 1)}\n\nREELS ANTERIORES: ${reelsAnteriores.map
 }
 
 module.exports = {
-  detectarEscalada, disponivel, extrairDadosPeca, resumoUso, mensagemCalculoSegura, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };
+  detectarEscalada, disponivel, extrairDadosPeca, ehContaNossa, mensagensParaConta, mensagemTrial, pareceMeta, resumoUso, mensagemCalculoSegura, motivoIndisponivel, classificarLead, mensagemAbordagem, responderConversa, resumoExecutivo, supervisionar, supervisionarQuadro, gerarJson, redigirRoteiro, supervisionarRoteiro, FATOS_PRODUTO };

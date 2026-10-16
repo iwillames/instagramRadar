@@ -186,6 +186,8 @@ const MODELOS_VIDEO = [
   { id: 'veo3_1', rotulo: 'Google Veo 3.1 · 8 s · com áudio (alta qualidade)', params: { duration: 8, quality: 'high', variant: 'veo-3-1-preview' } },
   // Lite com fala/efeitos gerados junto: para Reels de humor com personagens falando
   { id: 'veo3_1_lite_som', modeloId: 'veo3_1_lite', rotulo: 'Google Veo 3.1 Lite · 8 s · com fala e som', params: { duration: 8, generate_audio: true } },
+  // Lara Layer (influenciadora da marca, 16/10/2026): o Veo recusa a imagem dela (falso "nsfw"); o Wan 2.7 aceita, com fala sincronizada (~12 créditos)
+  { id: 'wan2_7_lara', modeloId: 'wan2_7', rotulo: 'Wan 2.7 · 8 s · fala sincronizada (Lara)', params: { duration: 8 } },
 ];
 const modeloVideo = (id) => MODELOS_VIDEO.find((m) => m.id === id) || MODELOS_VIDEO[0];
 

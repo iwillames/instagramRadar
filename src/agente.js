@@ -23,6 +23,8 @@ const iaMod = require('./ia');
 const conteudo = require('./conteudo');
 const calcMod = require('./calculadora');
 const telegram = require('./telegram');
+const trials = require('./trials');
+const jev = require('./jev');
 
 const MODOS = ['desligado', 'copiloto', 'autonomo'];
 const PADROES = {
@@ -34,8 +36,11 @@ const PADROES = {
   // bloqueio e o teto foi quase todo usado (≥ 80%), max_dia sobe `escada_passo` até `escada_alvo`. Sinal de bloqueio
   // em DM, follow ou curtida → max_dia volta um degrau e a escada congela (alvo = teto atual) até o Isaac religar. 0 = desligada.
   escada_alvo: 0, escada_passo: 5,
-  dias_post: 14, conta: '', visivel: 1, followup_dias: 3,
+  // followup 0 pausa a criação de follow-ups (16/10/2026, pedido do Isaac: pausar até corrigir a confirmação de envio)
+  dias_post: 14, conta: '', visivel: 1, followup: 1, followup_dias: 3,
   seguir: 1, seguir_max_dia: 10, seguir_cada_min: 15,
+  // Segundo toque sem DM (16/10/2026): curtida + comentário no post recente de quem não respondeu (substitui o follow-up)
+  segundo_toque: 0,
   // Aquecimento: curtir e comentar posts recentes de makers (leads) — ritmo humano, tetos baixos para conta pequena
   engajar: 1, curtir_max_dia: 30, comentar_max_dia: 8, engajar_cada_min: 20,
   // Seguir junto com o engajamento (quem a gente comenta ou curte passa a ser seguido, dentro do teto de seguir)
@@ -44,6 +49,8 @@ const PADROES = {
   // Começa DESLIGADO: é resposta pública em nome da marca, o Isaac liga pelo painel ou Telegram (/comentarios_on)
   responder_comentarios: 0, responder_max_dia: 20, responder_cada_min: 20,
   // Vídeo diário: tema com mais visualizações, mesma pegada, 10–15 s, Instagram + TikTok (teste desde 17/09)
+  // video_diario_lara 1: o vídeo diário alterna a Lara Layer (influenciadora da marca) com o BICO (16/10/2026)
+  video_diario_lara: 1,
   video_diario: 0, video_diario_hora: '18:30', video_diario_publicar: '19:30', video_diario_modelo: 'kling3_0_10s',
   // Linha "Negócio de impressão 3D" para o TikTok: ter/qui 12:30 e sáb 11:00, com aprovação no Telegram (18/09/2026)
   tiktok_negocio: 0,
@@ -64,6 +71,8 @@ const PADROES = {
   // Peso do teto a frio por dia da semana (dom,seg,ter,qua,qui,sex,sáb), 11/10/2026: qua 25,6%, sáb 25,0%, qui 21,1% de resposta
   // contra seg 7,4%, ter 9,7%, sex 10,3%. Teto do dia = max_dia × peso, NUNCA acima de max_dia (o limite de segurança da conta).
   peso_semana: '1,0.7,0.7,1,1,0.7,1',
+  // Acompanhamento de quem está no teste e autorizou o Direct (16/10/2026): nasce PENDENTE; trial_auto=1 só o Isaac liga
+  trial: 1, trial_auto: 0,
   retomada: 1, retomada_auto: 0, retomada_dias: 3, retomada_max_dias: 30, retomada_dias_semana: '4,6', retomada_janela: '09:00-12:00', retomada_max_dia: 4,
 };
 
@@ -115,7 +124,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['teste_ab', 'abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
+const CHAVES_RASTREADAS = ['video_diario_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -172,7 +181,7 @@ function enviadosHoje(tipos = null) {
 // Quem escreveu para nós não entra no teto de alcance a frio: o teto existe para não parecermos robô
 // abordando desconhecido, não para deixar conversa viva sem resposta.
 // A retomada entra no teto a frio: é mensagem que o lead não pediu, mesmo já tendo conversado.
-const enviadosFrioHoje = () => enviadosHoje(['abordagem', 'followup', 'retomada']);
+const enviadosFrioHoje = () => enviadosHoje(['abordagem', 'followup', 'retomada', 'trial']);   // o 1º toque de teste pode ser mensagem que a pessoa não pediu
 // Teto a frio do dia: max_dia × peso do dia da semana (PADROES.peso_semana), nunca acima de max_dia
 function tetoFrio(cfg, data = new Date()) {
   const p = Number(String(cfg.peso_semana || '').split(',')[data.getDay()]);
@@ -219,6 +228,9 @@ function ultimoEnvio() {
   const r = db.prepare("SELECT enviado_em FROM envios WHERE status='ENVIADO' ORDER BY enviado_em DESC LIMIT 1").get();
   return r ? r.enviado_em : null;
 }
+// Última vez que o agente pegou um envio para mandar, com sucesso ou erro. 16/10/2026: o intervalo só olhava os
+// ENVIADO, então depois de um erro "INCERTO" (que pode ter saído) a próxima DM ia 1 min depois: rajadas de 3 em 3 min.
+let ultimaTentativaEnvioMs = 0;
 function tamanhoFila() {
   return db.prepare("SELECT status, COUNT(*) AS n FROM envios WHERE status IN ('PENDENTE','APROVADO') GROUP BY status").all()
     .reduce((acc, r) => ({ ...acc, [r.status]: r.n }), { PENDENTE: 0, APROVADO: 0 });
@@ -353,7 +365,7 @@ function followupTemplate(lead) {
   const seg = segmentoDe(`${lead.nome || ''} ${lead.biografia || ''} ${lead.texto_origem || ''}`);
   const reel = reelParaSegmento(seg);
   const nome = saudacao(lead).replace(/^Oi, |^Fala, /, '').replace(/!$/, '');
-  const texto = `${nome ? `${nome}, ` : ''}sem pressa: fiz um vídeo de 8 segundos sobre exatamente o que te perguntei (${reel.frase}). Vale o olhar: ${reel.permalink} Se fizer sentido pra vocês, o teste do WilPrintFlow é grátis e eu ajudo a cadastrar as máquinas. — Isaac`;
+  const texto = `${nome ? `${nome}, ` : ''}sem pressa: fiz um vídeo de 8 segundos sobre exatamente o que te perguntei (${reel.frase}). Vale o olhar: ${reel.permalink} Se fizer sentido pra vocês, o teste do WilPrintFlow é grátis por 14 dias, sem cartão, e o próprio sistema guia o cadastro das máquinas. — Isaac`;   // 16/10/2026: o Isaac não faz cadastro com o cliente (desde 03/10)
   return { texto: texto.replace(/\s+/g, ' ').trim(), reel: reel.chave, segmento: seg };
 }
 // Redator (IA) + supervisor (IA com contexto separado): até 2 rodadas; reprovado 2x -> descarta o lead.
@@ -411,30 +423,45 @@ function acionarIsaac(lead, mensagens, { motivo = '', resumo = '', urgencia = 'n
   return true;
 }
 // Conta da peça para a reserva: a mesma extração e fórmula de ia.responderConversa, respeitando o limite de peças por lead
+// (só com números que chegaram depois da última conta mandada; a mesma peça não é refeita)
 async function contaDeReserva(msgs) {
   try {
-    const feitos = msgs.filter((m) => m.minha && /custo real/i.test(m.texto || '') && /R\$/.test(m.texto || '')).length;
+    const feitos = msgs.filter(iaMod.ehContaNossa).length;
     if (feitos >= calcMod.LIMITE_CALCULOS) return null;
-    const dados = await iaMod.extrairDadosPeca(msgs);
+    const novas = iaMod.mensagensParaConta(msgs);
+    if (!novas.some((m) => !m.minha)) return null;
+    const dados = await iaMod.extrairDadosPeca(novas);
     return calcMod.temDadosMinimos(dados) ? calcMod.calcular(dados) : null;
   } catch { return null; }
 }
 async function gerarResposta(lead, historico) {
   const ultima = [...historico].reverse().find((m) => m.lado === 'lead');
+  // A IA pode decidir que não cabe resposta (só agradeceu/encerrou) — nunca quando o lead fez uma pergunta.
+  // 16/10/2026: para um "Obrigada", a IA escreveu um texto SOBRE a conversa ("Nenhuma mensagem para enviar agora…")
+  // e o supervisor aprovou; esse texto nunca pode ir para o lead.
+  // Quem está no teste e autorizou o Direct: a réplica segue as regras do acompanhamento (ia.REGRAS_TRIAL)
+  if (lead && lead.status === 'TRIAL') { const t = trials.obter(lead.username); if (t) lead = { ...lead, __trial: trials.contexto(t) }; }
+  const semResposta = (t) => !/\?/.test((ultima && ultima.texto) || '') && (/^\s*SEM_RESPOSTA\b/.test(t || '') || iaMod.pareceMeta(t));
+  const meta = (t) => /^\s*SEM_RESPOSTA\b/.test(t || '') || iaMod.pareceMeta(t);
   if (iaMod.disponivel()) {
     const conversa = { participante_username: lead.username };
     const msgs = historico.map((m) => ({ minha: m.lado === 'nos' ? 1 : 0, texto: m.texto }));
     let texto = null;
-    try { texto = await iaMod.responderConversa(conversa, msgs, lead); }
+    const info = {}, info2 = {};   // recebem a conta da peça feita em código, que vai junto para o supervisor
+    try { texto = await iaMod.responderConversa(conversa, msgs, lead, info); }
     catch (e) { registrar('aviso', 'monitorar', `IA falhou ao responder @${lead.username}: ${e.message}; usando template.`); }
+    if (texto && semResposta(texto)) return { semResposta: true, texto: '', gerado_por: 'ia' };
+    // lead perguntou algo e a IA escreveu sobre a conversa: não serve; vai o template, PENDENTE para o Isaac
+    if (texto && meta(texto)) return { texto: conteudo.respostaPadrao(ultima ? ultima.texto : '', lead), gerado_por: 'template', revisar: true };
     if (texto) {
       try {
-        const av = await iaMod.supervisionar({ tipo: 'resposta', texto, lead, historico });
+        const av = await iaMod.supervisionar({ tipo: 'resposta', texto, lead, historico, calculo: info.calc });
         if (av.aprovado) return { texto, gerado_por: 'ia', supervisao: 'aprovado' };
         registrar('info', 'monitorar', `Supervisor reprovou réplica a @${lead.username}: ${(av.problemas || []).join('; ').slice(0, 200)}`);
         // segunda tentativa com a correção pedida
-        const texto2 = await iaMod.responderConversa(conversa, [...msgs, { minha: 1, texto: `[instrução interna, não enviar: reescreva a resposta corrigindo: ${av.sugestao || av.motivo}. Versão reprovada: "${texto}"]` }], lead);
-        const av2 = await iaMod.supervisionar({ tipo: 'resposta', texto: texto2, lead, historico });
+        const texto2 = await iaMod.responderConversa(conversa, [...msgs, { minha: 1, texto: `[instrução interna, não enviar: reescreva a resposta corrigindo: ${av.sugestao || av.motivo}. Versão reprovada: "${texto}"]` }], lead, info2);
+        if (semResposta(texto2)) return { semResposta: true, texto: '', gerado_por: 'ia' };
+        const av2 = meta(texto2) ? { aprovado: false } : await iaMod.supervisionar({ tipo: 'resposta', texto: texto2, lead, historico, calculo: info2.calc });
         if (av2.aprovado) return { texto: texto2, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
         // 11/10/2026: @dcem3d mandou "02hrs 26g" e a reserva pedia os números de novo. Se o lead já deu peso e
         // horas, a reserva é a conta escrita em código (valores conferidos por construção), nunca o pedido de números.
@@ -710,6 +737,61 @@ async function retomadas({ limite = 2, simular = false, ignorarDia = false } = {
 }
 
 // ---------------------------------------------------------------
+// Ciclo 1d - acompanhamento de quem está no teste grátis e autorizou o Direct (16/10/2026)
+// Trabalhador ia.mensagemTrial → supervisor supervisionar({ tipo: 'trial' }), 2 rodadas; reprovou 2x → PENDENTE
+// marcado para revisão. Sem IA não sai nada (template genérico aqui espantaria). Toques e travas em src/trials.js.
+// ---------------------------------------------------------------
+async function gerarMensagemTrial(lead, ctx, toque, historico = []) {
+  if (!iaMod.disponivel()) return null;
+  const contexto = JSON.stringify({ toque, ...ctx });
+  let texto = await iaMod.mensagemTrial({ lead, trial: ctx, toque, historico });
+  let av = iaMod.pareceMeta(texto) ? { aprovado: false, motivo: 'texto sobre a conversa' } : await iaMod.supervisionar({ tipo: 'trial', texto, lead, contexto, historico });
+  if (av.aprovado) return { texto, gerado_por: 'ia', supervisao: 'aprovado' };
+  registrar('info', 'trial', `Supervisor reprovou o toque ${toque} para @${lead.username}: ${(av.problemas || [av.motivo]).join('; ').slice(0, 200)}`);
+  texto = await iaMod.mensagemTrial({ lead, trial: ctx, toque, historico, correcao: av.sugestao || av.motivo, reprovado: texto });
+  av = iaMod.pareceMeta(texto) ? { aprovado: false, motivo: 'texto sobre a conversa' } : await iaMod.supervisionar({ tipo: 'trial', texto, lead, contexto, historico });
+  if (av.aprovado) return { texto, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
+  if (iaMod.pareceMeta(texto)) return null;
+  return { texto, gerado_por: 'ia', revisar: true, supervisao: `reprovada 2x: ${(av.problemas || [av.motivo]).join('; ').slice(0, 200)}` };
+}
+async function acompanharTrials({ limite = 3, simular = false } = {}) {
+  const cfg = obterCfg();
+  const resumo = { candidatos: 0, criados: 0, pulados: [], textos: [] };
+  const fila = tamanhoFila();
+  let vagas = simular ? Infinity : Math.min(limite, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
+  if (vagas <= 0) { resumo.pulado = `fila cheia (${fila.PENDENTE + fila.APROVADO}/${cfg.max_fila})`; return resumo; }
+  for (const t of trials.listar()) {
+    if (vagas <= 0) break;
+    const lead = t.lead_id && leads.obterLead(t.lead_id);
+    if (!lead || lead.status === 'DESCARTADO') continue;
+    if (db.prepare("SELECT 1 FROM envios WHERE lead_id=? AND status IN ('PENDENTE','APROVADO','ENVIANDO')").get(lead.id)) { resumo.pulados.push(`@${lead.username}: já tem envio na fila`); continue; }
+    const msgs = db.prepare('SELECT m.minha, m.texto, m.enviada_em FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id);
+    const ultimaDoLead = [...msgs].reverse().find((m) => !m.minha);
+    // Conversa viva (escreveu nas últimas 48 h): quem cuida é a réplica, não o acompanhamento
+    if (ultimaDoLead && Date.now() - Date.parse(ultimaDoLead.enviada_em) < 48 * 3600000) { resumo.pulados.push(`@${lead.username}: conversa viva, fica com a réplica`); continue; }
+    const feitos = new Map(db.prepare("SELECT substr(motivo, 7, 2) toque, MAX(criado_em) em FROM envios WHERE lead_id=? AND tipo='trial' AND motivo LIKE 'Trial T%' GROUP BY substr(motivo, 7, 2)").all(lead.id).map((r) => [r.toque, r.em]));
+    const toque = trials.toqueDevido(t, { conversaAberta: Boolean(ultimaDoLead), feitos });
+    if (!toque) continue;
+    resumo.candidatos++;
+    const ctx = trials.contexto(t);
+    const historico = msgs.map((m) => ({ lado: m.minha ? 'nos' : 'lead', texto: m.texto }));
+    let r = null;
+    try { r = await gerarMensagemTrial(lead, ctx, toque, historico); }
+    catch (e) { registrar('aviso', 'trial', `@${lead.username}: IA falhou no toque ${toque} (${e.message}); nada criado.`); continue; }
+    if (!r) { resumo.pulados.push(`@${lead.username}: sem texto aproveitável no toque ${toque}`); continue; }
+    if (simular) { resumo.textos.push({ username: lead.username, toque, ...ctx, texto: r.texto, supervisao: r.supervisao }); continue; }
+    const status = !r.revisar && Number(cfg.trial_auto) === 1 && cfg.modo === 'autonomo' ? 'APROVADO' : 'PENDENTE';
+    const motivo = `Trial ${toque} · dia ${ctx.dia} do teste · ${ctx.etapa_texto}${r.revisar ? ` · ${r.supervisao}, revisar` : ''}`;
+    db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, prioridade, criado_em) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(lead.id, lead.username, 'trial', r.texto, motivo, status, r.gerado_por, 8, agora());
+    leads.atualizarLead(lead.id, { proximo_passo: status === 'APROVADO' ? `Agente vai mandar o acompanhamento ${toque} do teste` : `Aprovar o acompanhamento ${toque} do teste na tela Agente` });
+    registrar('info', 'trial', `@${lead.username}: acompanhamento ${toque} ${status} (${motivo})`);
+    resumo.criados++; vagas--;
+  }
+  return resumo;
+}
+
+// ---------------------------------------------------------------
 // Ciclo 2 - enviar
 // ---------------------------------------------------------------
 function registrarMensagemWeb(username, leadId, texto, minha) {
@@ -790,6 +872,7 @@ async function enviarUm(envio, { forcar = false } = {}) {
     throw e;
   }
   if (!claim.changes) { registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: outro processo já pegou este envio (status atual não é ${permitidos.join('/')}); nada enviado.`); return { ok: false, motivo: 'já reivindicado' }; }
+  ultimaTentativaEnvioMs = Date.now();
   const conta = await garantirNavegador('enviar');
   if (!conta) { voltar(envio.status === 'ENVIANDO' ? 'APROVADO' : envio.status, 'Chrome do agente sem login'); throw new Error('Chrome do agente sem login'); }
   const textoEnvio = String(envio.texto).replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
@@ -843,6 +926,35 @@ async function enviarUm(envio, { forcar = false } = {}) {
         return { ok: false, motivo: 'lead escreveu depois' };
       }
     }
+    // (3d) Réplica só sai se a última mensagem da conversa é do lead (16/10/2026, ao regerar réplicas de até 7 dias):
+    // se a última já é nossa, alguém respondeu nesse meio-tempo (o Isaac à mão, por exemplo) e a réplica sobra.
+    if (envio.tipo === 'resposta' && !jaEstava && conversaLida && conversaLida.length && !erroLeitura
+      && conversaLida[conversaLida.length - 1].lado === 'nos') {
+      voltar('CANCELADO', 'a última mensagem da conversa já é nossa: alguém respondeu antes desta réplica');
+      registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: a conversa já termina com mensagem nossa — réplica CANCELADA, nada enviado.`);
+      return { ok: false, motivo: 'já respondido' };
+    }
+    // (3e) Acompanhamento de teste (16/10/2026): só sai se eu LI a conversa. A pessoa escreveu por último → é réplica.
+    // Só mensagens nossas e nenhuma dela → o Instagram não entrega a 2ª mensagem de um pedido não aceito: cancela.
+    if (envio.tipo === 'trial' && !jaEstava) {
+      if (conversaLida === null) {
+        const tent = (envio.tentativas || 0) + 1;
+        db.prepare('UPDATE envios SET status=?, erro=?, tentativas=? WHERE id=?').run(tent >= 3 ? 'ERRO' : 'APROVADO', 'não consegui ler a conversa antes do acompanhamento; nada foi enviado', tent, envio.id);
+        registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: não consegui ler a conversa antes do acompanhamento do teste — NÃO enviei (tentativa ${tent}/3).`);
+        return { ok: false, motivo: 'pré-conferência indisponível' };
+      }
+      const doLead = conversaLida.filter((m) => m.lado === 'lead').length;
+      if (conversaLida.length && conversaLida[conversaLida.length - 1].lado === 'lead') {
+        voltar('CANCELADO', 'a pessoa escreveu depois da nossa última mensagem: cabe réplica, não acompanhamento');
+        registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: a pessoa escreveu por último — acompanhamento CANCELADO (o monitoramento cuida da réplica).`);
+        return { ok: false, motivo: 'pessoa escreveu depois' };
+      }
+      if (conversaLida.length && !doLead) {
+        voltar('CANCELADO', 'conversa só com mensagens nossas, sem resposta: o Instagram não entrega a segunda mensagem de um pedido não aceito');
+        registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: conversa só com mensagens nossas — acompanhamento CANCELADO (pedido de mensagem não aceito).`);
+        return { ok: false, motivo: 'pedido não aceito' };
+      }
+    }
     let r;
     if (jaEstava) r = { ok: true, thread: envio.__thread };
     else {
@@ -864,7 +976,7 @@ async function enviarUm(envio, { forcar = false } = {}) {
     db.prepare("UPDATE envios SET status='ENVIADO', thread=?, erro=NULL, enviado_em=?, tentativas=tentativas+1 WHERE id=?").run(r.thread, agora(), envio.id);
     if (envio.lead_id) {
       const lead = leads.obterLead(envio.lead_id);
-      const rotulo = { resposta: 'Resposta', followup: 'Follow-up com Reel', abordagem: 'DM', retomada: 'Retomada' }[envio.tipo] || 'Mensagem';
+      const rotulo = { resposta: 'Resposta', followup: 'Follow-up com Reel', abordagem: 'DM', retomada: 'Retomada', trial: 'Acompanhamento do teste' }[envio.tipo] || 'Mensagem';
       const nota = `${rotulo} enviada pelo agente (Chrome, conta @${conta})${forcar ? ' a pedido do Isaac' : ''}: ${envio.texto.length} caracteres. Thread ${r.thread}`;
       const campos = { contato: nota };
       if (envio.tipo === 'abordagem' && lead && ['NOVO'].includes(lead.status)) campos.status = 'CONTATADO';
@@ -907,18 +1019,20 @@ function proximoEnvioAprovado(cfg) {
   const ordem = `ORDER BY CASE e.tipo WHEN 'resposta' THEN 0 ELSE 1 END, CASE WHEN e.criado_em < '${limite72h}' THEN 0 ELSE 1 END, COALESCE(e.prioridade, 3) DESC, e.criado_em LIMIT 1`;
   // Retomada aprovada fora de qui/sáb de manhã espera a próxima janela dela (fica na fila, não sai)
   const retomadaOk = retomadaLiberada(cfg) ? 1 : 0;
+  // Follow-up pausado (followup 0): os já aprovados ficam na fila, sem sair, até religar
   const frioOk = dentroDaJanela(cfg.janela_frio) ? 1 : 0;
-  if (Number(cfg.aquecer) !== 1) return db.prepare(`SELECT e.* FROM envios e WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (e.tipo = 'resposta' OR ?) ${ordem}`).get(retomadaOk, frioOk);
+  const followupOk = Number(cfg.followup) !== 0 ? 1 : 0;
+  if (Number(cfg.aquecer) !== 1) return db.prepare(`SELECT e.* FROM envios e WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (e.tipo <> 'followup' OR ?) AND (e.tipo = 'resposta' OR ?) ${ordem}`).get(retomadaOk, followupOk, frioOk);
   let desde = obterConfig('agente_aquecer_desde');
   if (!desde) { desde = agora(); definirConfig('agente_aquecer_desde', desde); }
   const aquecido = new Date(Date.now() - Number(cfg.aquecer_horas || 18) * 3600000).toISOString();
   const esperaMax = new Date(Date.now() - Number(cfg.aquecer_espera_max_h || 48) * 3600000).toISOString();
   return db.prepare(`SELECT e.* FROM envios e LEFT JOIN leads l ON l.id = e.lead_id
-    WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (e.tipo = 'resposta' OR ?) AND (
+    WHERE e.status='APROVADO' AND (e.tipo <> 'retomada' OR ?) AND (e.tipo <> 'followup' OR ?) AND (e.tipo = 'resposta' OR ?) AND (
       e.tipo <> 'abordagem' OR e.criado_em < ? OR e.criado_em < ?
       OR (l.seguido_em IS NOT NULL AND l.seguido_em <= ?)
       OR EXISTS (SELECT 1 FROM engajamentos g WHERE g.username = l.username AND g.status = 'OK' AND g.criado_em <= ?)
-    ) ${ordem}`).get(retomadaOk, frioOk, desde, esperaMax, aquecido, aquecido);
+    ) ${ordem}`).get(retomadaOk, followupOk, frioOk, desde, esperaMax, aquecido, aquecido);
 }
 
 async function enviarPendentes() {
@@ -941,7 +1055,8 @@ async function enviarPendentes() {
   // Réplica espera bem menos que abordagem: a conversa está acontecendo agora.
   const intervalo = proximo.tipo === 'resposta' ? Math.min(3, cfg.intervalo_min) : cfg.intervalo_min;
   const fator = 0.7 + Math.random() * 0.8; // 0,7x a 1,5x do intervalo, para não parecer relógio
-  if (ultimo && Date.now() - Date.parse(ultimo) < intervalo * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
+  const ultimoMs = Math.max(ultimo ? Date.parse(ultimo) : 0, ultimaTentativaEnvioMs);
+  if (ultimoMs && Date.now() - ultimoMs < intervalo * 60000 * fator) return { pulado: 'aguardando intervalo entre envios' };
   ocupado = 'enviar';
   try { await enviarUm(proximo); return { enviado: proximo.id, username: proximo.username }; }
   catch (e) {
@@ -1057,20 +1172,36 @@ function pareceAutomatica(texto) {
   const ausencia = /estamos (ausentes|fora|indisponiveis)|nao podemos responder (no momento|agora)|retorn(aremos|amos|arei) (a|sua)? ?(mensagem|contato)?.{0,20}(assim que|em breve|o mais breve)|responderemos (assim que|em breve|o mais breve)|confirmacao de que recebemos|recebemos sua mensagem|mensagem automatica|resposta automatica|fora do horario/.test(t);
   return ausencia || (generica && convite) || (generica && t.length > 120);
 }
-function leadPorNomeExibido(nome) {
+// `exato`: só nome igual ou username igual, nunca por prefixo (para quando o texto pode ser uma mensagem, não um nome)
+function leadPorNomeExibido(nome, { exato = false } = {}) {
   const n = leads.normalizar(nome);
   if (!n) return null;
   const todos = db.prepare("SELECT id, username, nome, status FROM leads WHERE status <> 'DESCARTADO'").all();
+  const porPrefixo = !exato && n.length <= 40;
   return todos.find((l) => leads.normalizar(l.nome) === n)
-    || todos.find((l) => l.nome && (n.startsWith(leads.normalizar(l.nome)) || leads.normalizar(l.nome).startsWith(n)))
+    || (porPrefixo && todos.find((l) => l.nome && (n.startsWith(leads.normalizar(l.nome)) || leads.normalizar(l.nome).startsWith(n))))
     || todos.find((l) => n.replace(/[^a-z0-9]/g, '') === l.username.replace(/[^a-z0-9]/g, ''))
     || null;
 }
+// Leitura da caixa de entrada (16/10/2026): o nome às vezes vem trocado com a prévia ("Feliz dia dos professores ♥️" no
+// lugar de "Planeta 3D"), ou vem o rótulo "Online"; e mensagem sem texto (áudio, vídeo, figurinha, post) tem prévia vazia.
+// Esses itens eram ignorados em silêncio: de 09 a 15/10, ~25 respostas ficaram sem réplica (registradas à mão depois).
+const ROTULO_STATUS = /^(online|ativo\(a\)? agora|ativa? agora|active now|ativ[oa] h[aá] .+|active \d+\s*\w+ ago|visto .+)$/i;
+function leadDoItem(item) {
+  const nome = String(item.nome || '').trim();
+  const previa = String(item.previa || '').trim();
+  if (nome && !ROTULO_STATUS.test(nome)) { const l = leadPorNomeExibido(nome); if (l) return l; }
+  // campos trocados: a prévia curta pode ser o nome; aqui só casamento exato
+  if (previa && previa.length <= 60) { const l = leadPorNomeExibido(previa, { exato: true }); if (l) return l; }
+  return null;
+}
 
-async function monitorar() {
+// `extras`: leads a conferir além da caixa de entrada (varredura de respostas perdidas), com `__atrasada` para a réplica
+// começar pedindo desculpa pela demora.
+async function monitorar({ extras = [] } = {}) {
   if (ocupado) throw new Error(`Agente ocupado em "${ocupado}"`);
   ocupado = 'monitorar';
-  const resumo = { conversas: 0, respostas_novas: 0, replicas: 0, ignoradas: [] };
+  const resumo = { conversas: 0, respostas_novas: 0, replicas: 0, ignoradas: [], avisos_sem_texto: 0 };
   try {
     const cfg = obterCfg();
     const conta = await garantirNavegador('monitorar');
@@ -1082,15 +1213,29 @@ async function monitorar() {
       if (/^(Unread|Não lida)$/i.test(i.nome || '') && !i.previa) { if (itens.length) itens[itens.length - 1].naoLida = true; continue; }
       itens.push(i);
     }
-    const candidatos = itens.filter((i) => i.previa && (!i.nossa || i.naoLida));
-    for (const item of candidatos) {
-      const lead = leadPorNomeExibido(item.nome);
-      if (!lead) { resumo.ignoradas.push(item.nome); continue; }
+    // Prévia vazia também entra (áudio, vídeo, post): quem decide é a conversa lida
+    const candidatos = itens.filter((i) => !i.nossa || i.naoLida).map((i) => ({ ...i, __lead: leadDoItem(i) }));
+    for (const i of candidatos) if (!i.__lead) resumo.ignoradas.push(i.nome || i.previa || '(sem nome)');
+    const vistos = new Set();
+    const fila = [...candidatos.filter((i) => i.__lead), ...extras.map((l) => ({ __lead: l, naoLida: false, extra: true }))]
+      .filter((i) => (vistos.has(i.__lead.id) ? false : (vistos.add(i.__lead.id), true)));
+    if (resumo.ignoradas.length) registrar('info', 'monitorar', `Caixa de entrada: ${resumo.ignoradas.length} conversa(s) sem lead reconhecido (${resumo.ignoradas.slice(0, 5).map((x) => String(x).slice(0, 30)).join(' · ')})`);
+    for (const item of fila) {
+      const lead = item.__lead;
       resumo.conversas++;
       let th;
       try { th = await navegador.lerThread(lead.username); }
       catch (e) { registrar('erro', 'monitorar', `Falha ao ler conversa de @${lead.username}: ${e.message}`); continue; }
       if (!th || th.erro || !th.mensagens.length) continue;
+      // Não lida, mas a última mensagem que consigo ler é nossa: a pessoa mandou algo sem texto (áudio, vídeo,
+      // figurinha, post). O robô não entende isso; o Isaac recebe o aviso para ouvir/ver no app (1 vez por dia por lead).
+      if (item.naoLida && th.mensagens[th.mensagens.length - 1].lado !== 'lead') {
+        if (acionarIsaac(lead, th.mensagens, { motivo: 'mandou áudio, vídeo ou anexo que o robô não consegue ler', resumo: `@${lead.username} mandou algo sem texto no Direct (provavelmente áudio ou vídeo). Ouça/veja no app e responda por lá.`, urgencia: 'normal' })) {
+          resumo.avisos_sem_texto++;
+          registrar('aviso', 'monitorar', `@${lead.username}: mensagem sem texto (áudio/vídeo/anexo); Isaac avisado no Telegram.`);
+        }
+        continue;
+      }
       let novasDoLead = 0;
       for (const m of th.mensagens) {
         if (registrarMensagemWeb(lead.username, lead.id, m.texto, m.lado === 'nos') && m.lado === 'lead') novasDoLead++;
@@ -1113,21 +1258,36 @@ async function monitorar() {
         if (Object.keys(campos).length) leads.atualizarLead(lead.id, campos);
         if (!automatica) db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(lead.id, 'resposta', `Respondeu no Direct: "${textoLead.slice(0, 600)}"`, agora());
         registrar('info', 'monitorar', `@${lead.username} respondeu: "${textoLead.slice(0, 120)}"`);
+        // Quem está testando e contou algo (preço, funções, o que falta) vira feedback para o Isaac
+        if (!automatica && trials.obter(lead.username)) {
+          try { const fb = await trials.registrarFeedback(lead, textoLead); if (fb) registrar('info', 'trial', `Feedback de @${lead.username} registrado (${fb.sentimento}).`); }
+          catch (e) { registrar('aviso', 'trial', `Não consegui registrar o feedback de @${lead.username}: ${e.message}`); }
+        }
       }
       if (ultima.lado !== 'lead') continue; // a última é nossa: nada a responder
+      // Jev em modo sombra (16/10/2026): decide a mesma mensagem em paralelo; nada aqui depende dele. Uma vez por mensagem.
+      const sombra = jev.disponivel() ? jev.registrarSombra({ lead, historico: th.mensagens, ultimaTexto: ultima.texto }).catch(() => null) : Promise.resolve(null);
+      const anotar = (acao) => { sombra.then((id) => jev.marcarRadar(id, acao)).catch(() => {}); };
       // Nunca responde mensagem automática (boas-vindas, ausência, confirmação): evita robô respondendo robô
       // Só a ÚLTIMA bolha decide (11/10/2026): a @mad_3dpersonalizados mandou duas automáticas e depois, à mão, peso,
       // horas e custo/hora. Barrar o bloco inteiro calaria um humano com números; não trocar por "algum balão é automático".
       if (pareceAutomatica(ultima.texto)) {
         registrar('info', 'monitorar', `@${lead.username}: última mensagem é automática ("${ultima.texto.slice(0, 80)}"); sem réplica.`);
+        anotar('automatica');
         continue;
       }
       const jaTem = db.prepare("SELECT id FROM envios WHERE lead_id=? AND tipo='resposta' AND status IN ('PENDENTE','APROVADO')").get(lead.id);
-      if (jaTem) continue;
+      if (jaTem) { anotar('ja_tinha_replica'); continue; }
+      // Esta mesma mensagem do lead já foi tratada (réplica cancelada pelo Isaac, "sem réplica" decidido, ou enviada):
+      // não gera de novo. 16/10/2026: cancelar uma réplica fazia o monitoramento reescrevê-la a cada 20 min.
+      const jaTratada = db.prepare("SELECT id FROM envios WHERE lead_id=? AND tipo='resposta' AND status IN ('CANCELADO','ENVIADO','ERRO') AND instr(motivo, ?) > 0")
+        .get(lead.id, String(ultima.texto || '').slice(0, 60));
+      if (jaTratada) { anotar('ja_tratada'); continue; }
       // Trava anti-loop (18/09/2026: o Isaac liberou conversa automática): até 3 réplicas por lead em 24 h e nunca duas em menos de 10 min.
       // Passou disso, a conversa vai para o Isaac pelo Telegram em vez de ficar muda.
       const replicas24h = db.prepare("SELECT COUNT(*) n, MAX(enviado_em) ultima FROM envios WHERE lead_id=? AND tipo='resposta' AND status='ENVIADO' AND enviado_em >= ?").get(lead.id, new Date(Date.now() - 24 * 3600000).toISOString());
       if (replicas24h.n >= 3) {
+        anotar('limite_24h');
         if (acionarIsaac(lead, th.mensagens, { motivo: 'já são 3 réplicas automáticas em 24 h e o lead continua falando', resumo: `@${lead.username} segue na conversa; a próxima resposta é sua.`, urgencia: 'normal' })) registrar('aviso', 'monitorar', `@${lead.username}: 3 réplicas em 24 h; conversa passada para o Isaac no Telegram.`);
         continue;
       }
@@ -1138,20 +1298,62 @@ async function monitorar() {
       // O lead quer falar com o Isaac? Avisa no Telegram (uma vez por dia por lead); a réplica automática segura a conversa.
       try {
         const esc = await iaMod.detectarEscalada({ lead: leadCompleto, historico: th.mensagens });
-        if (esc && esc.escalar) acionarIsaac(leadCompleto, th.mensagens, esc);
+        if (esc && esc.escalar) { acionarIsaac(leadCompleto, th.mensagens, esc); anotar('escalada'); }
       } catch (e) { registrar('aviso', 'monitorar', `Não consegui avaliar se @${lead.username} quer falar com o Isaac: ${e.message}`); }
-      const resp = await gerarResposta(leadCompleto, th.mensagens);
+      const resp = await gerarResposta(item.extra ? { ...leadCompleto, __atrasada: true } : leadCompleto, th.mensagens);
+      if (resp.semResposta) {
+        // Decisão registrada como envio CANCELADO: fica no histórico e impede gerar de novo para a mesma mensagem
+        db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
+          .run(lead.id, lead.username, 'resposta', '(sem réplica)', `Sem réplica: o lead encerrou ou só agradeceu · Lead disse: "${ultima.texto.slice(0, 200)}"`, 'CANCELADO', 'ia', agora());
+        db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(lead.id, 'nota', `Agente não respondeu: "${ultima.texto.slice(0, 160)}" não pedia resposta (encerramento/agradecimento).`, agora());
+        registrar('info', 'monitorar', `@${lead.username}: "${ultima.texto.slice(0, 80)}" não pede resposta; sem réplica.`);
+        anotar('sem_resposta');
+        continue;
+      }
       resp.texto = comUtm(resp.texto, leadCompleto.username);
       const status = !resp.revisar && cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
       const motivo = `${resp.revisar ? 'Supervisor reprovou 2x, revisar antes de enviar · ' : ''}Lead disse: "${ultima.texto.slice(0, 200)}"`;
       db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
         .run(lead.id, lead.username, 'resposta', resp.texto, motivo, status, resp.gerado_por, agora());
       resumo.replicas++;
+      anotar(`replica_${status.toLowerCase()}_${resp.gerado_por}`);
       registrar('info', 'monitorar', `Réplica para @${lead.username} ${status} (${resp.gerado_por}${resp.revisar ? ', reprovada 2x: aguarda o Isaac' : ''})`);
     }
     definirConfig('agente_ultimo_monitorar', agora());
     return resumo;
   } finally { ocupado = null; }
+}
+
+// Varredura de respostas perdidas (16/10/2026): leads com resposta registrada nos últimos `dias` e nenhuma réplica
+// criada depois dela. A conversa é lida de novo e segue o caminho normal do monitoramento (supervisor, travas,
+// "sem réplica" para quem só agradeceu); a réplica começa pedindo desculpa pela demora. `simular` só lê e relata.
+function candidatosRespostasPerdidas(dias = 10) {
+  const desde = new Date(Date.now() - dias * 86400000).toISOString();
+  const linhas = db.prepare(`SELECT l.id, l.username, l.nome, l.status, MAX(h.criado_em) resp_em FROM leads l
+    JOIN lead_historico h ON h.lead_id = l.id AND h.tipo = 'resposta'
+    WHERE h.criado_em >= ? AND l.status NOT IN ('DESCARTADO', 'CLIENTE') GROUP BY l.id ORDER BY resp_em`).all(desde);
+  return linhas.filter((l) => !db.prepare("SELECT 1 FROM envios WHERE lead_id=? AND tipo='resposta' AND criado_em >= ?").get(l.id, l.resp_em));
+}
+async function varrerRespostasPerdidas({ dias = 10, limite = 30, simular = false } = {}) {
+  const cands = candidatosRespostasPerdidas(dias).slice(0, limite);
+  if (!simular) {
+    registrar('info', 'monitorar', `Varredura de respostas perdidas: ${cands.length} conversa(s) para reler.`);
+    return { candidatos: cands.length, ...(await monitorar({ extras: cands.map((l) => leads.obterLead(l.id)).filter(Boolean) })) };
+  }
+  if (ocupado) throw new Error(`Agente ocupado em "${ocupado}"`);
+  ocupado = 'monitorar';
+  const relato = [];
+  try {
+    for (const l of cands) {
+      let th = null;
+      try { th = await navegador.lerThread(l.username); } catch (e) { relato.push({ username: l.username, erro: e.message }); continue; }
+      const msgs = (th && th.mensagens) || [];
+      const ult = msgs[msgs.length - 1];
+      relato.push({ username: l.username, resposta_registrada: l.resp_em, mensagens: msgs.length, ultima_de: ult ? ult.lado : null,
+        ultima: ult ? String(ult.texto || '').slice(0, 140) : null, acao: !ult ? 'conversa vazia/ilegível' : ult.lado === 'lead' ? (pareceAutomatica(ult.texto) ? 'automática: sem réplica' : 'gera réplica') : 'última é nossa: nada' });
+    }
+  } finally { ocupado = null; }
+  return { candidatos: cands.length, relato };
 }
 
 // ---------------------------------------------------------------
@@ -1226,7 +1428,7 @@ function registrarEngajamento(alvo, tipo, status, { texto = null, erro = null } 
     .run(alvo.post_id || null, alvo.permalink, alvo.username, alvo.id || null, tipo, texto, status, erro, agora());
 }
 function sinalDeBloqueio(msg) { return /bloqueio de ações|verificação|recaptcha|challenge|Tente novamente mais tarde|Try Again Later|restringimos/i.test(String(msg)); }
-async function engajarUm() {
+async function engajarUm({ alvo: alvoDado = null, forcarComentario = false } = {}) {
   const cfg = obterCfg();
   if (Number(cfg.engajar) !== 1) return { pulado: 'engajar desligado' };
   if (!dentroDaJanela(cfg.janela)) return { pulado: 'fora da janela' };
@@ -1238,7 +1440,7 @@ async function engajarUm() {
   const comentarPausado = obterConfig('agente_comentar_pausado') === hojeCom;
   const podeComentar = !comentarPausado && comentarios < cfg.comentar_max_dia && iaMod.disponivel();
   if (!podeCurtir && !podeComentar) return { pulado: `tetos do dia atingidos (${curtidas} curtidas, ${comentarios} comentários)` };
-  const alvo = proximoAlvoEngajamento();
+  const alvo = alvoDado || proximoAlvoEngajamento();
   if (!alvo) return { pulado: 'nenhum post recente de maker para engajar' };
   const conta = await garantirNavegador('engajar');
   if (!conta) return { pulado: 'Chrome sem login' };
@@ -1255,7 +1457,7 @@ async function engajarUm() {
     // Comentário em cerca de 1 a cada 3 posts curtidos, respeitando o teto; com as curtidas esgotadas, só comenta
     const restCurtir = Math.max(1, cfg.curtir_max_dia - curtidas);
     const restComentar = cfg.comentar_max_dia - comentarios;
-    if (podeComentar && (!podeCurtir || Math.random() < Math.min(1, (restComentar / restCurtir) * 1.2))) {
+    if (podeComentar && (forcarComentario || !podeCurtir || Math.random() < Math.min(1, (restComentar / restCurtir) * 1.2))) {
       passo = `escrevendo (IA) um comentário para o post de @${alvo.username}`;
       const c = await gerarComentario(alvo);
       if (c.pular) { registrarEngajamento(alvo, 'comentario', 'PULADO', { erro: c.motivo }); }
@@ -1309,6 +1511,61 @@ async function engajarUm() {
     if (sinalDeBloqueio(e.message)) { definirConfig('agente_engajar', 0); registrar('erro', 'engajar', 'Engajamento DESLIGADO: o Instagram mostrou sinal de restrição. Revise a conta antes de religar.'); bloqueioNaEscada('engajar', e.message); }
     throw e;
   }
+}
+
+// ---------------------------------------------------------------
+// Ciclo 4b - segundo toque sem DM (16/10/2026, substitui o follow-up com Reel, a pedido do Isaac)
+// O Instagram barra a 2ª DM para quem não aceitou o pedido de mensagem (regra 12 do CLAUDE.md). Quem foi abordado há
+// followup_dias+ dias (até 10) e não respondeu recebe curtida + comentário de colega no post mais recente, achado pela
+// API oficial (Business Discovery). Uma tentativa por lead na vida (marca 'segundo_toque' em engajamentos), dentro dos
+// tetos de curtir/comentar; o comentário segue as regras de gerarComentario (sem vender, sem citar o sistema).
+// ---------------------------------------------------------------
+function candidatosSegundoToque(cfg = obterCfg()) {
+  const ate = new Date(Date.now() - Number(cfg.followup_dias || 3) * 86400000).toISOString();
+  const desde = new Date(Date.now() - 10 * 86400000).toISOString();
+  return db.prepare(`SELECT l.*, (SELECT MAX(e.enviado_em) FROM envios e WHERE e.lead_id=l.id AND e.tipo='abordagem' AND e.status='ENVIADO') abordado_em
+    FROM leads l WHERE l.status='CONTATADO'
+      AND EXISTS (SELECT 1 FROM envios e WHERE e.lead_id=l.id AND e.tipo='abordagem' AND e.status='ENVIADO' AND e.enviado_em <= ? AND e.enviado_em >= ?)
+      AND NOT EXISTS (SELECT 1 FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=l.id AND m.minha=0)
+      AND NOT EXISTS (SELECT 1 FROM engajamentos g WHERE g.lead_id=l.id AND g.tipo='segundo_toque')
+    ORDER BY abordado_em ASC LIMIT 10`).all(ate, desde).filter((l) => !CONTAS_PROPRIAS.includes(String(l.username).toLowerCase()));
+}
+async function segundoToqueUm() {
+  const cfg = obterCfg();
+  if (Number(cfg.segundo_toque) !== 1 || Number(cfg.engajar) !== 1) return { pulado: 'segundo toque desligado' };
+  if (!dentroDaJanela(cfg.janela_frio)) return { pulado: 'fora da janela fria' };
+  const comentarPausado = obterConfig('agente_comentar_pausado') === new Date().toISOString().slice(0, 10);
+  // O toque É o comentário (aparece como notificação); só curtida não basta
+  if (comentarPausado || engajamentosHoje('comentario') >= cfg.comentar_max_dia || !iaMod.disponivel()) return { pulado: 'sem comentário disponível hoje' };
+  const lead = candidatosSegundoToque(cfg)[0];
+  if (!lead) return { pulado: 'ninguém no ponto do segundo toque' };
+  const marcar = (status, permalink, erro = null) => db.prepare('INSERT INTO engajamentos(post_id, permalink, username, lead_id, tipo, texto, status, erro, criado_em) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(null, permalink || '-', lead.username, lead.id, 'segundo_toque', null, status, erro, agora());
+  let post = null;
+  try {
+    passo = `procurando o post mais recente de @${lead.username} (segundo toque)`;
+    const bd = await ig.businessDiscovery(lead.username);
+    post = ((bd && bd.media && bd.media.data) || []).find((p) => p.permalink && Date.now() - Date.parse(p.timestamp) < 14 * 86400000) || null;
+  } catch (e) {
+    marcar('ERRO', null, `Business Discovery: ${String(e.message).slice(0, 200)}`);
+    registrar('aviso', 'segundo_toque', `@${lead.username}: não consegui ler os posts pela API (${e.message}); segundo toque descartado.`);
+    return { pulado: 'sem dados do perfil' };
+  }
+  if (!post) {
+    marcar('PULADO', null, 'sem post nos últimos 14 dias');
+    registrar('info', 'segundo_toque', `@${lead.username}: sem post nos últimos 14 dias; segundo toque pulado.`);
+    return { pulado: 'sem post recente' };
+  }
+  const alvo = { ...lead, post_id: post.id, permalink: post.permalink, legenda: post.caption || '' };
+  let r;
+  try { r = await engajarUm({ alvo, forcarComentario: true }); }
+  catch (e) { marcar('ERRO', post.permalink, String(e.message).slice(0, 300)); throw e; }
+  marcar(r && r.comentou ? 'OK' : 'PULADO', post.permalink, r && r.comentou ? null : (r && r.pulado) || 'comentário não publicado');
+  if (r && r.comentou) {
+    leads.atualizarLead(lead.id, { proximo_passo: 'Segundo toque feito (curtida + comentário no post); aguardar resposta' });
+    registrar('info', 'segundo_toque', `@${lead.username}: segundo toque feito (curtida + comentário) em ${post.permalink}`);
+  }
+  return r || { pulado: 'nada feito' };
 }
 
 // ---------------------------------------------------------------
@@ -1397,7 +1654,7 @@ async function responderComentariosProprios({ limite = 3 } = {}) {
 }
 
 let timer = null;
-let ultimaTentativa = { prospectar: 0, monitorar: 0, engajar: 0, responder: 0 };
+let ultimaTentativa = { prospectar: 0, monitorar: 0, engajar: 0, responder: 0, trial: 0 };
 function iniciar() {
   if (timer) return;
   sanearEnviosPresos();
@@ -1421,7 +1678,8 @@ function iniciar() {
       ultimaTentativa.engajar = agoraMs;
       ultimaTentativa.fatorEngajar = 0.7 + Math.random() * 0.7;
       ocupado = 'engajar';
-      try { await engajarUm(); } catch { /* já registrado */ } finally { ocupado = null; passo = null; }
+      // Segundo toque primeiro (quem foi abordado e não respondeu); sem ninguém no ponto, o aquecimento de sempre
+      try { const t = await segundoToqueUm(); if (t && t.pulado) await engajarUm(); } catch { /* já registrado */ } finally { ocupado = null; passo = null; }
     }
     // Responder comentários dos nossos posts (API, não usa o Chrome; pode rodar mesmo com o agente ocupado)
     if (Number(cfg.responder_comentarios) === 1 && agoraMs - ultimaTentativa.responder >= cfg.responder_cada_min * 60000) {
@@ -1439,10 +1697,18 @@ function iniciar() {
       try { const r = await retomadas({ limite: 2 }); if (r.criados) registrar('info', 'agendador', `Retomadas: ${r.criados} criada(s) de ${r.candidatos} candidato(s)`); }
       catch (e) { registrar('erro', 'agendador', `retomada: ${e.message}`); }
     }
+    // Acompanhamento de teste: confere de hora em hora, só na janela a frio (o 1º toque pode ser mensagem não pedida)
+    if (Number(cfg.trial) === 1 && agoraMs - (ultimaTentativa.trial || 0) >= 60 * 60000 && dentroDaJanela(cfg.janela_frio) && trials.listar().length) {
+      ultimaTentativa.trial = agoraMs;
+      try { const r = await acompanharTrials({ limite: 3 }); if (r.criados) registrar('info', 'agendador', `Acompanhamento de teste: ${r.criados} criado(s) de ${r.candidatos} candidato(s)`); }
+      catch (e) { registrar('erro', 'agendador', `trial: ${e.message}`); }
+    }
     if (agoraMs - ultimaTentativa.prospectar >= cfg.prospectar_cada_min * 60000 && dentroDaJanela(cfg.janela)) {
       ultimaTentativa.prospectar = agoraMs;
-      try { const f = await followUps({ limite: 3 }); if (f.criados) registrar('info', 'agendador', `Follow-ups com Reel: ${f.criados} de ${f.candidatos} candidatos`); }
-      catch (e) { registrar('erro', 'agendador', `followup: ${e.message}`); }
+      if (Number(cfg.followup) !== 0) {
+        try { const f = await followUps({ limite: 3 }); if (f.criados) registrar('info', 'agendador', `Follow-ups com Reel: ${f.criados} de ${f.candidatos} candidatos`); }
+        catch (e) { registrar('erro', 'agendador', `followup: ${e.message}`); }
+      }
       try { const r = await prospectar({ limite: cfg.prospectar_lote || 5 }); registrar('info', 'agendador', `Prospecção: ${r.analisados} posts, ${r.novos_leads} leads novos, ${r.abordagens} abordagens, ${r.descartados} descartados`); }
       catch (e) { registrar('erro', 'agendador', `prospectar: ${e.message}`); }
     }
@@ -1461,6 +1727,8 @@ function status() {
     conta_errada: contaErrada.username ? { username: contaErrada.username, desde: contaErrada.desde } : null,
     ia: iaMod.disponivel(),
     enviados_hoje: enviadosHoje(),
+    enviados_frio_hoje: enviadosFrioHoje(),
+    replicas_hoje: respostasHojeEnviadas(),
     teto_frio_hoje: tetoFrio(cfg),
     ultimo_envio: ultimoEnvio(),
     fila: tamanhoFila(),
@@ -1480,6 +1748,6 @@ function status() {
 }
 
 module.exports = {
-  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, retomadaTemplate, gerarResposta, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
+  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, acompanharTrials, gerarMensagemTrial, segundoToqueUm, candidatosSegundoToque, varrerRespostasPerdidas, candidatosRespostasPerdidas, leadDoItem, retomadaTemplate, gerarResposta, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
   registrar, logRecente, abordagemTemplate, followupTemplate, qualificar, garantirNavegador, CATALOGO_REELS,
 };

@@ -16,6 +16,11 @@ const CICLOS = {
   prospectar: { cat: 'lead', icone: '🔎', titulo: 'Prospecção' },
   followup: { cat: 'dm', icone: '🔁', titulo: 'Follow-up' },
   retomada: { cat: 'dm', icone: '🤝', titulo: 'Retomada' },
+  trial: { cat: 'dm', icone: '🧪', titulo: 'Acompanhamento do teste' },
+  segundo_toque: { cat: 'engajamento', icone: '👋', titulo: 'Segundo toque' },
+  fontes: { cat: 'lead', icone: '🧭', titulo: 'Robô de fontes' },
+  gil: { cat: 'comando', icone: '🔬', titulo: 'Análise do funil' },
+  jev: { cat: 'lead', icone: '🧠', titulo: 'Jev (modo sombra)' },
   seguir: { cat: 'engajamento', icone: '➕', titulo: 'Seguir' },
   engajar: { cat: 'engajamento', icone: '❤️', titulo: 'Engajamento' },
   grafo: { cat: 'conteudo', icone: '🏭', titulo: 'Fábrica de Reels' },
@@ -42,7 +47,7 @@ function listar({ desde = null, limite = 60 } = {}) {
   for (const l of q(`SELECT id, nivel, ciclo, texto, criado_em FROM agente_log ${dsd ? 'WHERE criado_em > ?' : ''} ORDER BY id DESC LIMIT ?`, ...(dsd ? [dsd, lim] : [lim]))) {
     if (l.ciclo === 'agendador' && RUIDO.test(l.texto)) continue;
     const c = CICLOS[l.ciclo] || { cat: 'sistema', icone: '·', titulo: l.ciclo };
-    const link = (String(l.texto).match(/https?:\/\/\S+/) || [])[0] || null;
+    const link = (String(l.texto).match(/https?:\/\/[^\s)]+/) || [])[0] || null;   // sem o ")" que fecha o texto do log
     const texto = l.texto.replace(/\s*\(https?:\/\/\S+\)\s*$/, '').replace(/\s*\((Seguindo|Following|Solicitado|Requested)[^)]*\)/, '').replace(/Ícone de seta para baixo/g, '');
     // Mesma mensagem repetida (ex.: conta errada no Chrome a cada ciclo) vira UMA linha com a contagem
     const chave = `${l.ciclo}|${texto}`;
@@ -95,7 +100,7 @@ function agora(status) {
   const ce = status.conta_errada;
   const hora = (t) => { try { return new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
   if (ce) {
-    return { fazendo: `PARADO: o Chrome está logado em @${ce.username}, e não em @${c.conta} (desde ${hora(ce.desde)}). Troque a conta no Chrome.`, ocupado: false, alerta: true, modo: c.modo, chrome: Boolean(status.navegador && status.navegador.conectado), conta: status.conta_logada || null, lote: null, hoje: { dms: status.enviados_hoje, dms_max: c.max_dia, curtidas: status.curtidas_hoje, curtidas_max: c.curtir_max_dia, comentarios: status.comentarios_hoje, comentarios_max: c.comentar_max_dia, seguidos: status.seguidos_hoje, seguidos_max: c.seguir_max_dia, fila: status.fila, ...comentariosNossosPosts(c) } };
+    return { fazendo: `PARADO: o Chrome está logado em @${ce.username}, e não em @${c.conta} (desde ${hora(ce.desde)}). Troque a conta no Chrome.`, ocupado: false, alerta: true, modo: c.modo, chrome: Boolean(status.navegador && status.navegador.conectado), conta: status.conta_logada || null, lote: null, hoje: { dms: status.enviados_hoje, dms_max: c.max_dia, dms_frio: status.enviados_frio_hoje, teto_frio: status.teto_frio_hoje, replicas: status.replicas_hoje, replicas_max: c.resposta_max_dia, curtidas: status.curtidas_hoje, curtidas_max: c.curtir_max_dia, comentarios: status.comentarios_hoje, comentarios_max: c.comentar_max_dia, seguidos: status.seguidos_hoje, seguidos_max: c.seguir_max_dia, fila: status.fila, ...comentariosNossosPosts(c) } };
   }
   return {
     fazendo: ocupado ? (status.passo || rotulos[ocupado] || ocupado) : (c.modo === 'desligado' ? 'agente desligado' : (status.dentro_da_janela ? 'aguardando o próximo ciclo' : `fora da janela (${c.janela})`)),
@@ -105,7 +110,9 @@ function agora(status) {
     conta: status.conta_logada || null,
     lote: status.lote && status.lote.ativo ? status.lote : null,
     hoje: {
-      dms: status.enviados_hoje, dms_max: c.max_dia, curtidas: status.curtidas_hoje, curtidas_max: c.curtir_max_dia,
+      // teto a frio do dia (max_dia × peso da semana) e réplicas com teto próprio: o medidor não mistura as duas coisas
+      dms: status.enviados_hoje, dms_max: c.max_dia, dms_frio: status.enviados_frio_hoje, teto_frio: status.teto_frio_hoje, replicas: status.replicas_hoje, replicas_max: c.resposta_max_dia,
+      curtidas: status.curtidas_hoje, curtidas_max: c.curtir_max_dia,
       comentarios: status.comentarios_hoje, comentarios_max: c.comentar_max_dia, seguidos: status.seguidos_hoje, seguidos_max: c.seguir_max_dia, fila: status.fila,
       ...comentariosNossosPosts(c),
     },

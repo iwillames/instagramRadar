@@ -95,25 +95,32 @@
             </select>
           </div>
         </header>
+        <div class="kpis kpis-app" id="kpis-app"></div>
+        <div class="app-fonte" id="app-fonte"></div>
         <div class="kpis" id="kpis"></div>
         <div class="card aovivo" id="aovivo">
-          <div class="card-head">
+          <div class="card-head aovivo-cab">
             <h3><span class="pulso" id="aovivo-pulso"></span> Ao vivo · atividades do gestor</h3>
-            <div class="aovivo-filtros" id="aovivo-filtros">
-              <button class="chip ativo" data-cat="">Tudo</button>
-              <button class="chip" data-cat="dm">DMs</button>
-              <button class="chip" data-cat="lead">Leads</button>
-              <button class="chip" data-cat="engajamento">Engajamento</button>
-              <button class="chip" data-cat="conteudo">Conteúdo</button>
-              <button class="chip" data-cat="erro">Erros</button>
+            <span class="aovivo-sinc" id="aovivo-sinc" title="O quadro se atualiza sozinho a cada 8 s">conectando…</span>
+          </div>
+          <!-- painel (status + medidores) ao lado da sala dos robôs; empilha em tela estreita -->
+          <div class="aovivo-painel">
+            <div class="aovivo-agora" id="aovivo-agora"></div>
+            <!-- sala dos robôs: um posto por robô, montado por aovivo-cena.js a partir de `robos` do /api/atividades -->
+            <div class="sala" id="sala-robos" role="group" aria-label="Sala dos robôs: passe o mouse ou toque num robô para ver o que ele faz; clique para filtrar a linha do tempo"></div>
+          </div>
+          <div class="aovivo-barra-lista">
+            <h4>Linha do tempo</h4>
+            <div class="aovivo-filtros" id="aovivo-filtros" role="group" aria-label="Filtrar a linha do tempo">
+              <button class="chip ativo" data-cat="" aria-pressed="true">Tudo <span class="aovivo-n"></span></button>
+              <button class="chip" data-cat="dm" aria-pressed="false"><i class="aovivo-ponto"></i>DMs <span class="aovivo-n"></span></button>
+              <button class="chip" data-cat="lead" aria-pressed="false"><i class="aovivo-ponto"></i>Leads <span class="aovivo-n"></span></button>
+              <button class="chip" data-cat="engajamento" aria-pressed="false"><i class="aovivo-ponto"></i>Engajamento <span class="aovivo-n"></span></button>
+              <button class="chip" data-cat="conteudo" aria-pressed="false"><i class="aovivo-ponto"></i>Conteúdo <span class="aovivo-n"></span></button>
+              <button class="chip" data-cat="erro" aria-pressed="false"><i class="aovivo-ponto"></i>Erros <span class="aovivo-n"></span></button>
             </div>
           </div>
-          <div class="aovivo-agora" id="aovivo-agora"></div>
-          <div class="cena-wrap">
-            <canvas id="cena-canvas" width="384" height="120" aria-label="Oficina dos robôs: cada robô mostra uma frente do gestor trabalhando"></canvas>
-            <div class="cena-rotulos" id="cena-rotulos"></div>
-          </div>
-          <div class="aovivo-lista" id="aovivo-lista"><div class="muted">Carregando…</div></div>
+          <div class="aovivo-lista" id="aovivo-lista" aria-live="polite"><div class="aovivo-vazio"><span class="spin"></span> Carregando…</div></div>
         </div>
         <div class="grid-2">
           <div class="card">
@@ -594,6 +601,36 @@
               <button class="btn btn-ghost" id="btn-demo">Carregar demonstração</button>
               <button class="btn btn-ghost" id="btn-demo-limpar">Limpar dados</button>
             </div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>App WilPrintFlow · trials e assinaturas</h3></div>
+            <div id="cfg-app-metricas"></div>
+            <form id="form-app-metricas" class="form">
+              <label>Senha do Radar no app <small class="muted">(a mesma do segredo RADAR_METRICAS_TOKEN no Lovable)</small>
+                <input type="password" id="cfg-app-token" class="input mono" autocomplete="off" placeholder="Clique em Gerar ou cole a senha" />
+              </label>
+              <div class="linha">
+                <button class="btn btn-ghost" type="button" id="btn-app-token-gerar">Gerar senha</button>
+                <button class="btn btn-ghost" type="button" id="btn-app-token-copiar">Copiar</button>
+              </div>
+              <label>Endereço da função <small class="muted">(só mude se o app trocar de servidor)</small>
+                <input type="url" id="cfg-app-url" class="input mono" autocomplete="off" />
+              </label>
+              <div class="linha">
+                <button class="btn btn-primario">Salvar e testar</button>
+                <button class="btn btn-perigo" type="button" id="btn-app-metricas-remover">Remover</button>
+              </div>
+            </form>
+            <details class="ajuda">
+              <summary>Como ligar</summary>
+              <ol>
+                <li>Clique em <b>Gerar senha</b> e depois em <b>Copiar</b>.</li>
+                <li>No Lovable, projeto WILPRINTFLOW, cole a senha no segredo <b>RADAR_METRICAS_TOKEN</b>.</li>
+                <li>Volte aqui e clique em <b>Salvar e testar</b>. Daí em diante o Radar lê o app a cada 30 min.</li>
+              </ol>
+            </details>
           </div>
         </div>
       </section>

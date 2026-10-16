@@ -407,6 +407,31 @@ function migrar() {
   db.exec(`CREATE TABLE IF NOT EXISTS tiktok_conta (
     id INTEGER PRIMARY KEY AUTOINCREMENT, usuario TEXT, seguidores INTEGER, curtidas_total INTEGER, videos INTEGER, coletado_em TEXT
   )`);
+  // Jev em modo sombra (16/10/2026): a decisão do Jev ao lado do que o Radar fez com a mesma mensagem do lead
+  db.exec(`CREATE TABLE IF NOT EXISTS jev_decisoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, username TEXT, mensagem TEXT,
+    intencao TEXT, confianca REAL, probabilidades TEXT, automatica REAL, quer_humano REAL, interesse REAL,
+    radar TEXT, origem TEXT, latencia_ms INTEGER, erro TEXT, criado_em TEXT
+  )`);
+  // Robô de fontes (16/10/2026): hashtag ligada por ele fica em teste até provar rendimento (src/fontes.js)
+  const hcols = db.prepare('PRAGMA table_info(hashtags)').all().map((c) => c.name);
+  for (const [col, tipo] of [['origem_fonte', "TEXT NOT NULL DEFAULT 'manual'"], ['testando_desde', 'TEXT'], ['desligada_motivo', 'TEXT']]) {
+    if (!hcols.includes(col)) db.exec(`ALTER TABLE hashtags ADD COLUMN ${col} ${tipo}`);
+  }
+  // Quem está no teste grátis e AUTORIZOU o contato pelo Direct (16/10/2026): vem da função radar-metricas do app,
+  // só com o @ e o estágio do teste. Quem tira o consentimento sai daqui (src/trials.js).
+  db.exec(`CREATE TABLE IF NOT EXISTS trials_app (
+    instagram TEXT PRIMARY KEY, lead_id INTEGER, trial_start TEXT, trial_end TEXT, status TEXT,
+    impressoras INTEGER, filamentos INTEGER, produtos INTEGER, orcamentos INTEGER,
+    ultimo_orcamento_em TEXT, ultimo_acesso_em TEXT, atualizado_em TEXT
+  )`);
+  // Quais e-mails da sequência do app essa pessoa já recebeu (16/10/2026): o Direct não fala no mesmo dia que o e-mail
+  if (!db.prepare('PRAGMA table_info(trials_app)').all().some((c) => c.name === 'emails_enviados')) db.exec('ALTER TABLE trials_app ADD COLUMN emails_enviados TEXT');
+  // O que quem está testando contou no Direct (preço, funções, o que falta), para o Isaac decidir o que melhorar
+  db.exec(`CREATE TABLE IF NOT EXISTS trial_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, username TEXT, texto TEXT,
+    preco TEXT, funcoes TEXT, falta TEXT, melhoria TEXT, sentimento TEXT, criado_em TEXT
+  )`);
 }
 
 // O esquema é criado ao carregar o módulo (idempotente), para que qualquer

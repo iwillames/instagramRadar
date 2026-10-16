@@ -16,6 +16,7 @@ const demo = require('./demo');
 const conteudo = require('./conteudo');
 const higgsfield = require('./higgsfield');
 const agente = require('./agente');
+const trialsMod = require('./trials');
 const navegador = require('./navegador');
 const hfMcp = require('./higgsfield_mcp');
 const ponte = require('./ponte');
@@ -24,6 +25,11 @@ const tiktokNegocio = require('./tiktok_negocio');
 const tiktokMetricas = require('./tiktok_metricas');
 const relatorioSemanal = require('./relatorio_semanal');
 const funilMod = require('./funil');
+const appMetricas = require('./app_metricas');
+const fontes = require('./fontes');
+const robos = require('./robos');
+const gil = require('./gil');
+const jevMod = require('./jev');
 const grafoMod = require('./grafo');
 const fabrica = require('./fabrica_reels');
 const telegram = require('./telegram');
@@ -313,6 +319,8 @@ rota('GET', '/api/config', () => ({
   higgsfield: { disponivel: higgsfield.disponivel(), motivo: higgsfield.motivoIndisponivel(), modelo: config.higgsfield.modelo, origem: obterConfig('hf_credenciais') ? 'painel' : (config.higgsfield.credenciais ? '.env' : null), mascarado: (() => { const c = higgsfield.credenciais(); return c ? c.slice(0, 6) + '…' + c.slice(-4) : null; })() },
   modo: modoAtual(),
   banco: config.bancoDados,
+  // Só se há senha e o tamanho: nem pedaço dela sai daqui.
+  app_metricas: { configurado: appMetricas.configurado(), url: appMetricas.url(), url_padrao: appMetricas.URL_PADRAO, tamanho_senha: appMetricas.token().length || null },
 }));
 rota('GET', '/api/config/contas', async ({ query }) => ig.descobrirContas(query.token || undefined));
 rota('POST', '/api/config/token', async ({ body }) => {
@@ -367,6 +375,31 @@ rota('POST', '/api/config/higgsfield', async ({ body }) => {
 rota('DELETE', '/api/config/higgsfield', () => {
   db.prepare("DELETE FROM config WHERE chave='hf_credenciais'").run();
   return { ok: true };
+});
+// App WilPrintFlow: senha da função radar-metricas (trials e assinaturas no topo da Visão geral).
+// Salva e já testa; a senha nunca volta nas respostas.
+rota('POST', '/api/config/app-metricas', async ({ body }) => {
+  if (body.url !== undefined) {
+    const u = String(body.url || '').trim();
+    if (u && !/^https:\/\/\S+$/.test(u)) throw new ErroHttp(400, 'O endereço precisa começar com https://');
+    definirConfig('app_metricas_url', u === appMetricas.URL_PADRAO ? '' : u);
+  }
+  if (body.token !== undefined) {
+    const t = String(body.token || '').trim();
+    if (t.length < 24 || /\s/.test(t)) throw new ErroHttp(400, 'Senha inválida: use pelo menos 24 caracteres, sem espaços (o botão Gerar cria uma de 43).');
+    definirConfig('app_metricas_token', t);
+  }
+  try { await appMetricas.atualizar(); return { ok: true, teste: { ok: true } }; }
+  catch (e) { return { ok: true, teste: { ok: false, erro: e.message } }; }
+});
+rota('DELETE', '/api/config/app-metricas', () => {
+  db.prepare("DELETE FROM config WHERE chave IN ('app_metricas_token','app_metricas_url','app_metricas_ultimo','app_metricas_erro')").run();
+  return { ok: true };
+});
+rota('GET', '/api/app-metricas', ({ query }) => appMetricas.resumo({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }));
+rota('POST', '/api/app-metricas/atualizar', async ({ query }) => {
+  try { await appMetricas.atualizar(); } catch (e) { throw new ErroHttp(502, e.message); }
+  return appMetricas.resumo({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) });
 });
 rota('DELETE', '/api/config/token', () => {
   db.prepare("DELETE FROM config WHERE chave IN ('meta_token','ig_user_id','ig_username','ig_pagina','token_expira_em','token_validado_em')").run();
@@ -635,7 +668,7 @@ async function gerarVideoEmSegundoPlano(id) {
         let prompt = v.prompt_imagem; let melhor = null; let laudos = [];
         for (let tentativa = 1; tentativa <= 3; tentativa++) {
           up({ etapa: tentativa === 1 ? 'imagem' : `imagem (tentativa ${tentativa})` });
-          const img = await hfMcp.gerarImagem({ prompt });
+          const img = await hfMcp.gerarImagem({ prompt, referencias: referenciasVideo.get(id) || [] });
           melhor = melhor && melhor.nota >= 0 ? melhor : { ...img, nota: -1 };
           if (!iaMod.disponivel() || videosSemIa.has(id)) { melhor = { ...img, nota: null }; if (videosSemIa.has(id)) laudos.push('sem supervisor de IA (linha sem consumo de API); conferência pelo Isaac na prévia'); break; }
           let laudo;
@@ -782,12 +815,15 @@ rota('POST', '/api/videos/:id/reel', ({ params, body }) => publicarReelNosDois(p
 // Vídeos que não podem gastar a API do Claude (TikTok Negócio, 03/10/2026): o quadro sai sem supervisor de IA;
 // quem confere é o Isaac na prévia do Telegram. Em memória: um reinício no meio já perde o vídeo de qualquer jeito.
 const videosSemIa = new Set();
-function criarVideoRegistro({ tema, prompt_imagem, prompt_video, modelo, semIa = false }) {
+// `referencias`: job_id de imagens que o quadro deve seguir (ex.: o rosto da Lara Layer); fica só em memória durante a geração
+const referenciasVideo = new Map();
+function criarVideoRegistro({ tema, prompt_imagem, prompt_video, modelo, semIa = false, referencias = [] }) {
   const m = hfMcp.modeloVideo(modelo).id;
   const r = db.prepare(`INSERT INTO videos(tema, prompt_imagem, prompt_video, modelo, imagem_url, status, etapa, criado_em, atualizado_em)
     VALUES(?,?,?,?,NULL,'GERANDO','imagem',?,?)`).run(tema || null, prompt_imagem, prompt_video, m, agora(), agora());
   const id = Number(r.lastInsertRowid);
   if (semIa) videosSemIa.add(id);
+  if (referencias && referencias.length) referenciasVideo.set(id, referencias);
   gerarVideoEmSegundoPlano(id).catch((e) => console.error('[video]', e.message));
   return id;
 }
@@ -857,17 +893,40 @@ rota('POST', '/api/funil/cadastros', ({ body }) => {
   const cadastros = typeof body.por_dia === 'object' ? funilMod.salvarCadastrosApp(body.por_dia) : funilMod.cadastrosApp({ dias: 30 });
   return { ...(cadastros || {}), trials: Array.isArray(body.do_direct) ? funilMod.marcarTrials(body.do_direct) : null };
 });
+// Robô de fontes: rendimento de cada hashtag e candidatas; POST roda uma rodada ({ simular, forcar })
+rota('GET', '/api/fontes', () => ({ hashtags: fontes.rendimento(), candidatas: fontes.candidatas().slice(0, 20), max_ativas: fontes.MAX_ATIVAS }));
+rota('POST', '/api/fontes/rodar', ({ body }) => fontes.rodar({ simular: Boolean(body && body.simular), forcar: Boolean(body && body.forcar) }));
+// Quem está no teste e autorizou o Direct (estágio, toque devido) e o que contou sobre o sistema
+rota('GET', '/api/trials', () => ({
+  trials: trialsMod.listar().map((t) => ({ instagram: t.instagram, lead_id: t.lead_id, trial_end: t.trial_end, ...trialsMod.contexto(t), atualizado_em: t.atualizado_em })),
+  feedback: trialsMod.feedbacks(50),
+}));
 rota('GET', '/api/funil', ({ query }) => ({ funil: funilMod.funil({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }), ab: funilMod.testeAB() }));
 rota('GET', '/api/relatorio-semanal', async () => ({ dados: relatorioSemanal.dados(7), texto: await relatorioSemanal.montar() }));
 rota('POST', '/api/tiktok-metricas/coletar', () => tiktokMetricas.coletar({ origem: 'painel' }));
 rota('POST', '/api/tiktok-negocio/executar', ({ body }) => { tiktokNegocio.executar({ forcar: true, temaChave: body.tema || null, modelo: body.modelo || null }).catch(() => {}); return { ok: true, iniciado: true }; });
 rota('GET', '/api/orcamento', async () => ({ ...(await orcamento.estado(hfMcp)), gasto_hoje: orcamento.gastoHoje() }));
 // Atividades ao vivo do gestor (linha do tempo unificada + situação instantânea)
-rota('GET', '/api/atividades', ({ query }) => ({
-  agora: atividades.agora(agente.status()),
-  itens: atividades.listar({ desde: query.desde || null, limite: Number(query.limite) || 60 }),
-  servidor: new Date().toISOString(),
-}));
+// Estado de cada robô para a sala do Ao vivo (src/robos.js); também vem junto em /api/atividades
+function estadoRobos(status) {
+  try { return robos.listar(status, { videoDiario: videoDiario.estado(), tiktokNegocio: tiktokNegocio.estado(), telegram: telegram.estado(), proximaColeta }); }
+  catch (e) { console.error('[robos]', e.message); return []; }
+}
+// Jev (TypeSafe) em modo sombra: comparação com o que o Radar fez; backtest decide as últimas conversas guardadas
+rota('GET', '/api/jev/sombra', ({ query }) => ({ disponivel: jevMod.disponivel(), ...jevMod.resumo({ dias: Math.min(90, Number(query.dias) || 14) }) }));
+rota('POST', '/api/jev/backtest', async ({ body }) => jevMod.backtest({ limite: Math.min(80, Number(body && body.limite) || 40) }));
+// GIL: análise do funil da semana (gargalo + ação); também grava o último resultado para a sala dos robôs
+rota('GET', '/api/gil', () => gil.analisar());
+rota('GET', '/api/robos', () => ({ robos: estadoRobos(agente.status()), servidor: new Date().toISOString() }));
+rota('GET', '/api/atividades', ({ query }) => {
+  const status = agente.status();
+  return {
+    agora: atividades.agora(status),
+    itens: atividades.listar({ desde: query.desde || null, limite: Number(query.limite) || 60 }),
+    robos: estadoRobos(status),
+    servidor: new Date().toISOString(),
+  };
+});
 rota('POST', '/api/agente/config', ({ body }) => {
   try { return { ok: true, config: agente.salvarCfg(body || {}) }; }
   catch (e) { throw new ErroHttp(400, e.message); }
@@ -895,6 +954,35 @@ rota('POST', '/api/agente/executar', async ({ body }) => {
       return { ok: true, resultado: { username: lead.username, ...resp, texto: agente.comUtm(resp.texto, lead.username) } };
     }
     if (ciclo === 'retomada') return { ok: true, resultado: await agente.retomadas({ limite: Number(body.limite) || 2, simular: Boolean(body.simular), ignorarDia: Boolean(body.ignorarDia) }) };
+    // Respostas que o monitoramento perdeu: { simular: true } só relê e relata; sem simular, gera as réplicas pelo caminho normal
+    if (ciclo === 'varrer_respostas') return { ok: true, resultado: await agente.varrerRespostasPerdidas({ dias: Number(body.dias) || 10, limite: Number(body.limite) || 30, simular: Boolean(body.simular) }) };
+    // Segundo toque sem DM: dry-run (quem está no ponto, o post achado pela API e o comentário que sairia; nada é publicado)
+    if (ciclo === 'simular_segundo_toque') {
+      const cands = agente.candidatosSegundoToque();
+      const amostra = [];
+      for (const l of cands.slice(0, Math.min(3, Number(body.limite) || 2))) {
+        let post = null, comentario = null, erro = null;
+        try {
+          const bd = await require('./instagram_api').businessDiscovery(l.username);
+          post = ((bd && bd.media && bd.media.data) || []).find((p) => p.permalink && Date.now() - Date.parse(p.timestamp) < 14 * 86400000) || null;
+          if (post) comentario = await agente.gerarComentario({ ...l, permalink: post.permalink, legenda: post.caption || '' });
+        } catch (e) { erro = e.message; }
+        amostra.push({ username: l.username, abordado_em: l.abordado_em, post: post && { permalink: post.permalink, quando: post.timestamp, legenda: String(post.caption || '').slice(0, 160) }, comentario, erro });
+      }
+      return { ok: true, resultado: { candidatos: cands.length, amostra } };
+    }
+    // Acompanhamento de teste: { simular: true } só escreve os textos, sem fila
+    if (ciclo === 'trial') return { ok: true, resultado: await agente.acompanharTrials({ limite: Number(body.limite) || 3, simular: Boolean(body.simular) }) };
+    // Dry-run com um teste FICTÍCIO para um lead real (sem fila, sem navegador): { lead_id, toque: 'T1'|'T2'|'T3', trial: { trial_start, trial_end, impressoras, filamentos, produtos, orcamentos } }
+    if (ciclo === 'simular_trial') {
+      const lead = leads.obterLead(Number(body.lead_id));
+      if (!lead) throw new ErroHttp(404, 'Lead não encontrado');
+      const toque = ['T1', 'T2', 'T3', 'T4'].includes(body.toque) ? body.toque : 'T1';
+      const ctx = trialsMod.contexto(body.trial || {});
+      const historico = db.prepare('SELECT m.minha, m.texto FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id)
+        .map((m) => ({ lado: m.minha ? 'nos' : 'lead', texto: m.texto }));
+      return { ok: true, resultado: { username: lead.username, toque, contexto: ctx, ...(await agente.gerarMensagemTrial(lead, ctx, toque, body.sem_historico ? [] : historico)) } };
+    }
     if (ciclo === 'seguir') return { ok: true, resultado: await agente.seguirContatados({ limite: Number(body.limite) || 1 }) };
     throw new ErroHttp(400, 'Ciclo inválido: use abrir, prospectar, monitorar ou enviar');
   } catch (e) {
@@ -1029,6 +1117,34 @@ rota('POST', '/api/envios/:id/enviar', async ({ params }) => {
 rota('DELETE', '/api/envios/:id', ({ params }) => {
   db.prepare("DELETE FROM envios WHERE id=? AND status <> 'ENVIADO'").run(Number(params.id));
   return { ok: true };
+});
+// Reescreve uma réplica que ainda não saiu com as regras atuais (16/10/2026: as pendentes tinham sido escritas antes
+// da correção da conta repetida). Mesmo caminho do monitoramento: supervisor, UTM e status pelo modo do agente.
+// Antes de sair, o envio ainda lê a conversa e cancela se a última mensagem já for nossa.
+// { pendente: true } mantém PENDENTE mesmo aprovada, para conferir o texto antes de liberar.
+rota('POST', '/api/envios/:id/regerar', async ({ params, body }) => {
+  const e = obterEnvio(params.id);
+  if (!e) throw new ErroHttp(404, 'Envio não encontrado');
+  if (e.tipo !== 'resposta' || !['PENDENTE', 'APROVADO'].includes(e.status)) throw new ErroHttp(400, 'Só réplica que ainda não saiu');
+  const lead = e.lead_id && leads.obterLead(e.lead_id);
+  if (!lead) throw new ErroHttp(404, 'Lead não encontrado');
+  const historico = db.prepare('SELECT m.minha, m.texto FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id)
+    .map((m) => ({ lado: m.minha ? 'nos' : 'lead', texto: m.texto }));
+  if (!historico.length || historico[historico.length - 1].lado !== 'lead') throw new ErroHttp(400, 'A última mensagem registrada não é do lead: não há o que responder');
+  const r = await agente.gerarResposta(lead, historico);
+  const ultimaLead = historico[historico.length - 1].texto || '';
+  if (r.semResposta) {
+    db.prepare("UPDATE envios SET status='CANCELADO', erro=NULL, motivo=? WHERE id=? AND status IN ('PENDENTE','APROVADO')")
+      .run(`Sem réplica: o lead encerrou ou só agradeceu · Lead disse: "${ultimaLead.slice(0, 200)}"`, e.id);
+    return { ...obterEnvio(e.id), supervisao: 'sem réplica' };
+  }
+  const cfg = agente.obterCfg();
+  const status = !(body && body.pendente) && !r.revisar && cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
+  const nota = r.revisar ? 'Supervisor reprovou 2x, revisar antes de enviar · ' : '';
+  const ultima = historico[historico.length - 1].texto || '';
+  db.prepare("UPDATE envios SET texto=?, gerado_por=?, status=?, erro=NULL, motivo=? WHERE id=? AND status IN ('PENDENTE','APROVADO')")
+    .run(agente.comUtm(r.texto, lead.username), r.gerado_por, status, `${nota}Regerada em ${agora().slice(0, 10)} · Lead disse: "${ultima.slice(0, 200)}"`, e.id);
+  return { ...obterEnvio(e.id), supervisao: r.supervisao || (r.revisar ? 'reprovada 2x' : null) };
 });
 
 // ---------------------------------------------------------------
@@ -1336,6 +1452,8 @@ servidor.listen(config.porta, () => {
   console.log('===========================================================');
   iniciarAgendador();
   iniciarAgendadorPublicacoes();
+  appMetricas.iniciar();
+  fontes.iniciar();   // robô de fontes: hashtags medidas pela resposta (src/fontes.js)
   if (instanciaDuplicada) {
     console.error(`  AGENTE DESLIGADO: outra instância do Radar está viva (PID ${instanciaDuplicada.pid} em ${instanciaDuplicada.host}, desde ${instanciaDuplicada.inicio}). Duas instâncias = DM em duplicidade. Feche a outra e reinicie.`);
     agente.registrar('erro', 'agendador', `Agente NÃO iniciado: outra instância viva (PID ${instanciaDuplicada.pid} em ${instanciaDuplicada.host}). Feche-a e reinicie este servidor.`);
@@ -1351,7 +1469,18 @@ servidor.listen(config.porta, () => {
     tiktokNegocio.iniciar({ agente, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, aoVideoPronto: telegramAcoes.aoVideoPronto });
     tiktokMetricas.iniciar({ agente, telegram });
     relatorioSemanal.iniciar({ agente, telegram, hfMcp });
+    gil.iniciar({ agente, telegram });   // GIL: onde o funil vaza (segunda 08:30 e /gargalo)
     // Gasto da API do Claude (medido por chamada em ia_uso): hoje e últimos 7 dias, por origem
+    // Jev em modo sombra: onde concorda e onde diverge do Radar (para decidir se ele passa a decidir)
+    telegram.registrarComando('jev', ({ chatId }) => {
+      const r = jevMod.resumo({ dias: 14 });
+      const e = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const linhas = [`🧠 <b>Jev em modo sombra · 14 dias</b>`, `Decisões: <b>${r.decisoes}</b> · confiança alta (≥0,8): ${r.confianca_alta_pct ?? '–'}% · ${r.latencia_media_ms ?? '–'} ms`,
+        `Intenções: ${Object.entries(r.por_intencao).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ') || '–'}`, '',
+        `<b>Divergências (${r.divergencias.length})</b>`, ...r.divergencias.slice(0, 8).map((d) => `• @${e(d.username)}: ${e(d.motivo)}
+  “${e(d.mensagem.slice(0, 90))}”`)];
+      return telegram.enviar(linhas.join('\n'), { chatId });
+    }, { ajuda: 'Jev (TypeSafe) em modo sombra: decisões, concordância e divergências com o Radar', secao: 'Relatórios' });
     telegram.registrarComando('uso_ia', ({ chatId }) => {
       const meiaNoite = new Date(); meiaNoite.setHours(0, 0, 0, 0);
       const hoje = iaMod.resumoUso(meiaNoite.toISOString());

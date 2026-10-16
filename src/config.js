@@ -57,6 +57,23 @@ function lerCredenciaisHiggsfield() {
   return id && secret ? `${id}:${secret}` : '';
 }
 
+// Chave do Jev (TypeSafe AI, 16/10/2026): TYPESAFE_API_KEY no .env ou o arquivo chaves/typesafe.txt
+// (só a chave, ou TYPESAFE_API_KEY=...). Lida a cada chamada, para colar a chave sem reiniciar o servidor.
+function lerChaveTypesafe() {
+  const direto = (process.env.TYPESAFE_API_KEY || '').trim();
+  if (direto) return direto;
+  // Aceita chaves/typesafe.txt ou qualquer .txt com "jev" no nome (o Isaac criou "CHAVE JEV.txt")
+  const pasta = path.join(RAIZ, 'chaves');
+  let nome = null;
+  try { nome = fs.readdirSync(pasta).find((f) => /^typesafe\.txt$/i.test(f)) || fs.readdirSync(pasta).find((f) => /jev/i.test(f) && /\.txt$/i.test(f)); } catch { nome = null; }
+  if (!nome) return '';
+  for (const linha of fs.readFileSync(path.join(pasta, nome), 'utf8').replace(/^﻿/, '').split(/\r?\n/)) {
+    const valor = linha.replace(/^\s*TYPESAFE_API_KEY\s*=\s*/i, '').replace(/^["']|["']$/g, '').trim();
+    if (valor && !valor.startsWith('#')) return valor;
+  }
+  return '';
+}
+
 const HOSTS = {
   facebook: 'https://graph.facebook.com',
   instagram: 'https://graph.instagram.com',
@@ -67,6 +84,7 @@ const lista = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Bool
 
 module.exports = {
   raiz: RAIZ,
+  jev: { lerChave: lerChaveTypesafe, modelo: process.env.TYPESAFE_MODELO || 'jev-latest', url: 'https://api.typesafe.ai/v1/systemone' },
   porta: Number(process.env.PORTA || 3100),
   bancoDados: resolver(process.env.DB_PATH, 'dados/instagram.db'),
   meta: {

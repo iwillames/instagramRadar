@@ -130,46 +130,150 @@ $('#btn-coletar').addEventListener('click', () => tentar(async () => {
 // ---------------------------------------------------------------
 // Ao vivo · atividades do gestor (Visão geral)
 // ---------------------------------------------------------------
-const aoVivo = { itens: [], desde: null, timer: null, filtro: '', maximo: 80 };
+const aoVivo = { itens: [], desde: null, timer: null, filtro: '', maximo: 80, abertos: new Set(), ultimaOk: 0, falhou: false, agoraHtml: '' };
+const AOVIVO_MODOS = { autonomo: 'Autônomo', copiloto: 'Copiloto', desligado: 'Desligado' };
+const horaCurta = (iso) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
+const haQuanto = (iso) => { const r = relativo(iso); return r === 'agora' || r === '–' ? r : `há ${r}`; };
+const aoVivoPassa = (i, f) => !f || i.cat === f || (f === 'erro' && i.nivel === 'erro');
+// "Hoje", "Ontem" ou a data: os 80 itens guardados podem atravessar a meia-noite
+function aoVivoDia(iso) {
+  const d = new Date(iso), meiaNoite = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dias = Math.round((meiaNoite(new Date()) - meiaNoite(d)) / 86400000);
+  return dias === 0 ? 'Hoje' : dias === 1 ? 'Ontem' : d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+}
 function aoVivoItem(i, novo) {
-  const cls = `aovivo-item ${i.nivel === 'erro' ? 'erro' : i.nivel === 'aviso' ? 'aviso' : i.nivel === 'destaque' ? 'destaque' : ''}${novo ? ' novo' : ''}`;
-  const hora = i.quando ? new Date(i.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+  const nivel = ['erro', 'aviso', 'destaque'].includes(i.nivel) ? i.nivel : '';
+  const tag = { erro: 'falha', aviso: 'atenção' }[nivel];
+  // o log às vezes deixa o ")" do texto grudado no fim do link; e só http(s) vira link
+  const link = i.link ? String(i.link).replace(/[).,;]+$/, '') : '';
+  const linkOk = /^https?:\/\//i.test(link);
+  const desde = i.desde ? `${aoVivoDia(i.desde) === aoVivoDia(i.quando) ? '' : `${aoVivoDia(i.desde).toLowerCase()} `}${horaCurta(i.desde)}` : '';
+  const cls = ['aovivo-item', nivel && `nivel-${nivel}`, novo && 'novo', aoVivo.abertos.has(i.id) && 'aberto'].filter(Boolean).join(' ');
   return `<div class="${cls}" data-cat="${esc(i.cat)}" data-id="${esc(i.id)}">
-    <span class="aovivo-icone">${i.icone}</span>
-    <div class="aovivo-corpo"><div class="aovivo-titulo">${esc(i.titulo)}<span class="muted"> · ${hora} · ${relativo(i.quando)}</span></div>
-      <div class="aovivo-texto">${esc(i.texto)}${i.repeticoes ? ` <span class="aovivo-rep">repetiu ${i.repeticoes}× desde ${i.desde ? new Date(i.desde).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}</span>` : ''}${i.link ? ` <a href="${esc(i.link)}" target="_blank" rel="noopener">abrir ↗</a>` : ''}</div></div>
+    <time class="aovivo-hora" datetime="${esc(i.quando || '')}">${horaCurta(i.quando)}<small data-quando="${esc(i.quando || '')}">${haQuanto(i.quando)}</small></time>
+    <span class="aovivo-bolha" aria-hidden="true">${esc(i.icone || '·')}</span>
+    <div class="aovivo-corpo">
+      <div class="aovivo-titulo">${esc(i.titulo)}${tag ? `<span class="aovivo-tag">${tag}</span>` : ''}</div>
+      ${i.texto ? `<div class="aovivo-texto">${esc(i.texto)}</div>` : ''}
+      <div class="aovivo-extra">${i.repeticoes ? `<span class="aovivo-rep" title="a mesma mensagem se repetiu">repetiu ${fmt(i.repeticoes)}×${desde ? ` desde ${desde}` : ''}</span>` : ''}${linkOk ? `<a href="${esc(link)}" target="_blank" rel="noopener">abrir ↗</a>` : ''}<span class="aovivo-mais"></span></div>
+    </div>
   </div>`;
+}
+function aoVivoVazio() {
+  const n = aoVivo.itens.length;
+  const nome = { dm: 'DMs', lead: 'leads', engajamento: 'engajamento', conteudo: 'conteúdo' }[aoVivo.filtro] || aoVivo.filtro;
+  const [ico, titulo, sub] = !n && aoVivo.falhou ? ['📡', 'Sem conexão com o Radar', 'Tentando de novo a cada 8 s.']
+    : !n ? ['🤖', 'Nenhuma atividade ainda', 'Assim que o gestor fizer algo, aparece aqui.']
+      : aoVivo.filtro === 'erro' ? ['✅', 'Nenhuma falha', `Nada deu errado nas últimas ${fmt(n)} atividades.`]
+        : ['🗂️', `Nada de ${nome} por enquanto`, `Nenhuma atividade dessa frente entre as últimas ${fmt(n)}.`];
+  return `<div class="aovivo-vazio"><span class="aovivo-vazio-ico">${ico}</span><b>${titulo}</b><small>${sub}</small></div>`;
+}
+// contagem por frente nos chips (sobre os itens guardados no quadro, não o dia inteiro)
+function aoVivoContar() {
+  const n = aoVivo.itens.length;
+  $$('#aovivo-filtros .chip').forEach((c) => {
+    const qtd = aoVivo.itens.filter((i) => aoVivoPassa(i, c.dataset.cat || '')).length;
+    const el = $('.aovivo-n', c); if (el) el.textContent = n ? fmt(qtd) : '';
+    c.classList.toggle('tem-erro', c.dataset.cat === 'erro' && qtd > 0);
+    c.title = n ? `${fmt(qtd)} entre as últimas ${fmt(n)} atividades` : '';
+  });
 }
 function aoVivoRender(novos = new Set()) {
   const lista = $('#aovivo-lista');
-  const visiveis = aoVivo.itens.filter((i) => !aoVivo.filtro || i.cat === aoVivo.filtro || (aoVivo.filtro === 'erro' && i.nivel === 'erro'));
-  lista.innerHTML = visiveis.length ? visiveis.map((i) => aoVivoItem(i, novos.has(i.id))).join('') : '<div class="muted">Nenhuma atividade nesta categoria ainda.</div>';
+  aoVivoContar();
+  const visiveis = aoVivo.itens.filter((i) => aoVivoPassa(i, aoVivo.filtro));
+  if (!visiveis.length) { lista.innerHTML = aoVivoVazio(); return; }
+  // agrupa por dia e hora cheia: o ritmo do gestor ao longo do dia aparece de relance
+  const grupos = [];
+  for (const i of visiveis) {
+    const chave = i.quando ? `${aoVivoDia(i.quando)} · ${new Date(i.quando).getHours()}h` : 'Sem horário';
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && ultimo.chave === chave) ultimo.itens.push(i); else grupos.push({ chave, itens: [i] });
+  }
+  lista.innerHTML = grupos.map((g) => `<div class="aovivo-grupo"><span>${esc(g.chave)}</span><small>${g.itens.length} ${g.itens.length === 1 ? 'atividade' : 'atividades'}</small></div>${g.itens.map((i) => aoVivoItem(i, novos.has(i.id))).join('')}`).join('');
+  // texto cortado em 3 linhas ganha "ver tudo" (clique no item abre e fecha)
+  $$('.aovivo-item', lista).forEach((it) => {
+    const t = $('.aovivo-texto', it);
+    it.classList.toggle('cortado', Boolean(t) && (it.classList.contains('aberto') || t.scrollHeight > t.clientHeight + 1));
+  });
+}
+function aoVivoEstado(a) {
+  if (a.alerta) return ['alerta', '🚨', 'Atenção'];
+  if (a.ocupado) return ['ocupado', '⚙️', 'Trabalhando agora'];
+  if (a.modo === 'desligado') return ['parado', '⏸️', 'Agente desligado'];
+  if (/fora da janela/i.test(a.fazendo || '')) return ['parado', '🌙', 'Fora do horário'];
+  return ['ocioso', '💤', 'Em espera'];
+}
+// Medidor do dia na cor da frente (as mesmas dos robôs da cena); cheio = teto do dia atingido
+function aoVivoMedidor({ ico, rotulo, v, max, cor, dica = '', pe = '', largo = false, desligado = false, avisaTeto = true }) {
+  const val = Number(v) || 0, teto = Number(max) || 0;
+  const pct = teto > 0 ? Math.min(100, Math.round((val / teto) * 100)) : 0;
+  const cheio = teto > 0 && val >= teto;
+  const rodape = desligado ? `desligado${pe ? ` · ${pe}` : ''}` : (cheio && avisaTeto ? '✓ teto do dia atingido' : pe);
+  return `<div class="aovivo-medidor${largo ? ' largo' : ''}${cheio && avisaTeto ? ' cheio' : ''}${desligado ? ' off' : ''}" style="--cor: var(--${cor}); --cor-soft: var(--${cor}-soft)"${dica ? ` title="${esc(dica)}"` : ''}>
+    <div class="aovivo-medidor-topo"><span>${ico} ${esc(rotulo)}</span><span class="aovivo-medidor-val"><b>${fmt(val)}</b>${teto ? ` / ${fmt(teto)}` : ''}</span></div>
+    <div class="aovivo-trilho" role="progressbar" aria-label="${esc(rotulo)}" aria-valuemin="0" aria-valuemax="${teto}" aria-valuenow="${val}"><span style="width: ${pct}%"></span></div>
+    ${rodape ? `<div class="aovivo-medidor-pe">${rodape}</div>` : ''}
+  </div>`;
 }
 function aoVivoAgora(a) {
-  const h = a.hoje || {};
-  const barra = (v, m) => `${fmt(v ?? 0)}<span class="muted">/${fmt(m ?? 0)}</span>`;
-  $('#aovivo-agora').innerHTML = `
-    <div class="aovivo-status ${a.alerta ? 'alerta' : (a.ocupado ? 'ocupado' : '')}"><b>${a.alerta ? '🚨 Atenção:' : (a.ocupado ? '⚙️ Agora:' : '💤')}</b> ${esc(a.fazendo)}${a.lote ? ` · lote: ${a.lote.enviados} enviada(s)` : ''}</div>
-    <div class="aovivo-contadores">
-      <span title="modo do agente">🤖 ${esc(a.modo || '–')}</span>
-      <span title="Chrome com a extensão">${a.chrome ? '🟢' : '🔴'} Chrome${a.conta ? ` @${esc(a.conta)}` : ''}</span>
-      <span>✉️ ${barra(h.dms, h.dms_max)} DMs</span>
-      <span>❤️ ${barra(h.curtidas, h.curtidas_max)}</span>
-      <span>💭 ${barra(h.comentarios, h.comentarios_max)}</span>
-      <span>➕ ${barra(h.seguidos, h.seguidos_max)}</span>
-      <span title="comentários recebidos hoje nos nossos posts">💬 ${fmt(h.recebidos ?? 0)} recebidos hoje</span>
-      <span title="${h.responder_ligado ? 'respostas automáticas ligadas' : 'respostas automáticas desligadas'}">↩️ respondidos ${barra(h.respondidos, h.respondidos_max)}${h.responder_ligado ? '' : ' <span class="muted">(desligado)</span>'}</span>
-      <span>📬 fila ${fmt((h.fila && h.fila.APROVADO) || 0)}</span>
-    </div>`;
+  const h = a.hoje || {}, fila = h.fila || {};
+  const [cls, ico, estadoTxt] = aoVivoEstado(a);
+  const mostraFazendo = a.fazendo && a.fazendo.toLowerCase() !== estadoTxt.toLowerCase();
+  const faltam = (v, m) => (Number(m) > Number(v || 0) ? `faltam ${fmt(Number(m) - Number(v || 0))}` : '');
+  const html = `
+    <div class="aovivo-status ${cls}" role="status">
+      <span class="aovivo-luz" aria-hidden="true"><span>${ico}</span></span>
+      <div class="aovivo-status-txt">
+        <div class="aovivo-estado">${estadoTxt}</div>
+        ${mostraFazendo ? `<div class="aovivo-fazendo">${esc(a.fazendo)}</div>` : ''}
+        ${a.lote ? `<div class="aovivo-lote">Lote em andamento: ${fmt(a.lote.enviados || 0)} enviada(s)${a.lote.erros ? ` · ${fmt(a.lote.erros)} com erro` : ''}</div>` : ''}
+      </div>
+    </div>
+    <div class="aovivo-pilulas">
+      <span class="aovivo-pilula modo-${esc(a.modo || 'nenhum')}" title="modo do agente">🤖 ${esc(AOVIVO_MODOS[a.modo] || a.modo || '–')}</span>
+      <span class="aovivo-pilula ${a.chrome ? 'ok' : 'erro'}" title="Chrome do agente com a extensão"><i></i>${a.chrome ? `Chrome${a.conta ? ` @${esc(a.conta)}` : ''}` : 'Chrome desconectado'}</span>
+    </div>
+    <div class="aovivo-medidores">
+      ${h.teto_frio != null
+        ? aoVivoMedidor({ ico: '✉️', rotulo: 'DMs a frio hoje', v: h.dms_frio, max: h.teto_frio, cor: 'azul', largo: true, pe: `+ ${fmt(h.replicas ?? 0)} réplica(s) a quem escreveu (teto próprio: ${fmt(h.replicas_max ?? 0)})`, dica: `Abordagens, follow-ups e retomadas contra o teto a frio de hoje (${fmt(h.dms_max)} × peso do dia da semana). Réplicas não entram nesse teto.` })
+        : aoVivoMedidor({ ico: '✉️', rotulo: 'DMs enviadas hoje', v: h.dms, max: h.dms_max, cor: 'azul', largo: true, avisaTeto: false, pe: 'inclui réplicas, follow-ups e retomadas', dica: 'Todas as DMs que saíram hoje. O número da direita é o teto a frio (agente_max_dia): réplicas não contam nele, e o teto de hoje pode ser menor pelo peso do dia da semana.' })}
+      ${aoVivoMedidor({ ico: '❤️', rotulo: 'Curtidas', v: h.curtidas, max: h.curtidas_max, cor: 'av-rosa', pe: faltam(h.curtidas, h.curtidas_max) })}
+      ${aoVivoMedidor({ ico: '➕', rotulo: 'Seguidos', v: h.seguidos, max: h.seguidos_max, cor: 'av-rosa', pe: faltam(h.seguidos, h.seguidos_max) })}
+      ${aoVivoMedidor({ ico: '💭', rotulo: 'Comentários', v: h.comentarios, max: h.comentarios_max, cor: 'av-rosa', pe: faltam(h.comentarios, h.comentarios_max), dica: 'comentários que o gestor fez hoje em posts de leads' })}
+      ${aoVivoMedidor({ ico: '↩️', rotulo: 'Respostas', v: h.respondidos, max: h.respondidos_max, cor: 'av-rosa', desligado: !h.responder_ligado, pe: `${fmt(h.recebidos ?? 0)} recebido(s) hoje`, dica: 'respostas do gestor aos comentários que chegaram hoje nos nossos posts' })}
+    </div>
+    <div class="aovivo-fila"><span class="aovivo-fila-rot">📬 Fila de envio</span><span><b>${fmt(fila.APROVADO || 0)}</b> pronta(s) para sair</span>${fila.PENDENTE ? `<button class="aovivo-link" data-ir="agente" title="abrir a tela Agente"><b>${fmt(fila.PENDENTE)}</b> aguardam sua aprovação →</button>` : '<span>nada aguardando aprovação</span>'}</div>`;
+  // só redesenha quando algo mudou: assim o pulso do status não reinicia a cada 8 s
+  if (aoVivo.agoraHtml !== html) { $('#aovivo-agora').innerHTML = html; aoVivo.agoraHtml = html; }
+}
+// "atualizado às…" no cabeçalho; sem resposta do servidor, o quadro diz que está parado em vez de fingir que está vivo
+function aoVivoSinc(ok) {
+  const el = $('#aovivo-sinc'); if (!el) return;
+  const hms = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (ok) aoVivo.ultimaOk = Date.now();
+  aoVivo.falhou = !ok;
+  el.classList.toggle('falha', !ok);
+  el.textContent = ok ? `atualizado às ${hms(aoVivo.ultimaOk)}` : `sem conexão${aoVivo.ultimaOk ? ` · última leitura às ${hms(aoVivo.ultimaOk)}` : ''}`;
 }
 async function aoVivoAtualizar() {
   if (estado.tela !== 'visao') return;
-  const d = await api(`/api/atividades?limite=${aoVivo.desde ? 40 : 60}${aoVivo.desde ? `&desde=${encodeURIComponent(aoVivo.desde)}` : ''}`);
+  let d;
+  try {
+    d = await api(`/api/atividades?limite=${aoVivo.desde ? 40 : 60}${aoVivo.desde ? `&desde=${encodeURIComponent(aoVivo.desde)}` : ''}`);
+  } catch {
+    aoVivoSinc(false);
+    $('#aovivo-pulso').classList.remove('ligado');
+    if (!aoVivo.itens.length) aoVivoRender();
+    return;
+  }
+  aoVivoSinc(true);
   aoVivoAgora(d.agora);
+  $$('#aovivo-lista [data-quando]').forEach((el) => { el.textContent = haQuanto(el.dataset.quando); });
   const conhecidos = new Set(aoVivo.itens.map((i) => i.id));
   const novos = d.itens.filter((i) => !conhecidos.has(i.id));
-  // oficina dos robôs: efeitos só para o que chegou depois da primeira carga
-  if (window.cenaAoVivo) window.cenaAoVivo.atualizar(d.agora, d.itens, aoVivo.desde ? novos : []);
+  // sala dos robôs: estado de cada robô a cada ciclo; efeitos só para o que chegou depois da primeira carga
+  if (window.cenaAoVivo) window.cenaAoVivo.atualizar(d.agora, d.itens, aoVivo.desde ? novos : [], d.robos);
   if (novos.length) {
     const primeiraCarga = !aoVivo.desde;
     aoVivo.itens = [...novos, ...aoVivo.itens].sort((x, y) => (y.quando || '').localeCompare(x.quando || '')).slice(0, aoVivo.maximo);
@@ -192,8 +296,16 @@ function aoVivoIniciar() {
 $('#aovivo-filtros').addEventListener('click', (ev) => {
   const b = ev.target.closest('.chip'); if (!b) return;
   aoVivo.filtro = b.dataset.cat || '';
-  $$('#aovivo-filtros .chip').forEach((c) => c.classList.toggle('ativo', c === b));
+  $$('#aovivo-filtros .chip').forEach((c) => { c.classList.toggle('ativo', c === b); c.setAttribute('aria-pressed', String(c === b)); });
   aoVivoRender();
+});
+// clique num item com texto cortado abre/fecha o texto inteiro (links seguem normais)
+$('#aovivo-lista').addEventListener('click', (ev) => {
+  if (ev.target.closest('a')) return;
+  const it = ev.target.closest('.aovivo-item.cortado'); if (!it) return;
+  if (String(window.getSelection ? window.getSelection() : '')) return; // está selecionando texto para copiar
+  const aberto = it.classList.toggle('aberto');
+  if (aberto) aoVivo.abertos.add(it.dataset.id); else aoVivo.abertos.delete(it.dataset.id);
 });
 
 // ---------------------------------------------------------------
@@ -202,9 +314,50 @@ $('#aovivo-filtros').addEventListener('click', (ev) => {
 function kpi(rotulo, valor, delta) {
   return `<div class="kpi"><div class="rotulo">${rotulo}</div><div class="valor">${valor}</div><div class="delta">${delta || ''}</div></div>`;
 }
+// Trials e assinaturas do app WilPrintFlow (lidos pelo servidor na função radar-metricas do app).
+// Falha aqui não pode travar o resto da Visão geral: cada parte se vira sozinha.
+async function carregarAppMetricas(dias, forcar = false) {
+  const caixa = $('#kpis-app'), fonte = $('#app-fonte');
+  let m;
+  try {
+    m = forcar ? await api(`/api/app-metricas/atualizar?dias=${dias}`, { metodo: 'POST', body: {} }) : await api(`/api/app-metricas?dias=${dias}`);
+  } catch (e) {
+    if (forcar) toast(e.message, 'erro');
+    m = await api(`/api/app-metricas?dias=${dias}`).catch(() => null);
+  }
+  if (!m) { caixa.innerHTML = ''; fonte.innerHTML = ''; return; }
+  if (!m.configurado || !m.dados) {
+    caixa.innerHTML = `<div class="kpi kpi-largo"><div class="rotulo">Trials e assinaturas do app</div>
+      <div class="delta">${m.configurado ? `Ainda sem leitura do app${m.erro ? `: <span class="neg">${esc(m.erro.mensagem)}</span>` : '.'}` : 'Falta ligar o Radar ao app WilPrintFlow.'}
+      <button class="btn btn-mini" data-ir="config">Configurar</button>${m.configurado ? ' <button class="btn btn-mini" id="btn-app-atualizar">atualizar</button>' : ''}</div></div>`;
+    fonte.innerHTML = '';
+    return;
+  }
+  const t = m.trials, a = m.assinaturas;
+  const notasAss = [
+    a.cancelam_no_fim ? `<span class="neg">${fmt(a.cancelam_no_fim)} cancela${a.cancelam_no_fim > 1 ? 'm' : ''} no fim do período</span>` : '',
+    a.com_problema ? `<span class="neg">${fmt(a.com_problema)} com pagamento pendente</span>` : '',
+    a.sem_stripe ? `+${fmt(a.sem_stripe)} ativa${a.sem_stripe > 1 ? 's' : ''} sem Stripe (interna)` : '',
+  ].filter(Boolean);
+  const planos = Object.entries(a.por_plano || {}).map(([p, n]) => `${esc(p)}: ${fmt(n)}`).join(' · ');
+  caixa.innerHTML = [
+    kpi(`Trials iniciados · ${m.dias}d`, fmt(t.iniciados_periodo), `${fmt(m.cadastros.periodo)} cadastro${m.cadastros.periodo === 1 ? '' : 's'} novo${m.cadastros.periodo === 1 ? '' : 's'} · ${fmt(t.iniciados_total)} desde o início`),
+    kpi('Em trial agora', fmt(t.em_trial_agora), `${fmt(t.vencidos_sem_assinar)} venceram sem assinar`),
+    kpi('Assinaturas pagas', fmt(a.pagas), notasAss.join(' · ') || planos || 'pagantes no Stripe'),
+  ].join('');
+  const alerta = m.erro ? ` · <span class="neg">última leitura falhou: ${esc(m.erro.mensagem)}</span>` : (m.desatualizado ? ' · <span class="neg">dado velho</span>' : '');
+  fonte.innerHTML = `Dados do app WilPrintFlow · lidos ${dataHoraBr(m.obtido_em)} (há ${relativo(m.obtido_em)})${alerta} · <a href="#" id="btn-app-atualizar">atualizar</a>`;
+}
+document.addEventListener('click', async (ev) => {
+  if (!ev.target.closest('#btn-app-atualizar')) return;
+  ev.preventDefault();
+  await carregarAppMetricas(Number($('#visao-dias').value), true);
+});
+
 async function carregarVisao() {
   aoVivoIniciar();
   const dias = Number($('#visao-dias').value);
+  carregarAppMetricas(dias);
   const [d, rel] = await Promise.all([api(`/api/dashboard?dias=${dias}`), api('/api/relatorio?dias=7')]);
   const a = d.audiencia;
   $('#visao-sub').textContent = d.perfil
@@ -970,7 +1123,7 @@ async function carregarAgente() {
   $('#envios').innerHTML = envios.length ? envios.map((e) => {
     const editavel = ['PENDENTE', 'APROVADO', 'ERRO', 'CANCELADO'].includes(e.status);
     return `<div class="item ${e.status === 'PENDENTE' ? 'pendente' : ''}" data-envio-item="${e.id}"><div class="corpo">
-      <div class="titulo">${badge(e.status)} ${e.tipo === 'resposta' ? '<span class="badge resposta">resposta</span>' : (e.tipo === 'followup' ? '<span class="badge ia">follow-up · Reel</span>' : (e.tipo === 'retomada' ? '<span class="badge resposta">retomada · qui/sáb manhã</span>' : ''))}
+      <div class="titulo">${badge(e.status)} ${e.tipo === 'resposta' ? '<span class="badge resposta">resposta</span>' : (e.tipo === 'followup' ? '<span class="badge ia">follow-up · Reel</span>' : (e.tipo === 'retomada' ? '<span class="badge resposta">retomada · qui/sáb manhã</span>' : (e.tipo === 'trial' ? '<span class="badge resposta">acompanhamento do teste</span>' : '')))}
         <a href="${linkIg(e.username)}" target="_blank" rel="noopener">@${esc(e.username)}</a>
         ${e.lead_nome ? `<span class="muted">${esc(corta(e.lead_nome, 40))}</span>` : ''}
         ${e.classificacao ? badge(e.classificacao) : ''} ${e.seguidores !== null && e.seguidores !== undefined ? `<span class="muted">${fmt(e.seguidores)} seg.</span>` : ''}
@@ -1247,7 +1400,55 @@ async function carregarConfig() {
     <dt>Higgsfield</dt><dd>${c.higgsfield && c.higgsfield.disponivel ? `<span class="badge CLIENTE">ativa</span> ${esc(c.higgsfield.mascarado || '')} · ${esc(c.higgsfield.modelo)} · origem: ${esc(c.higgsfield.origem || '')}` : `<span class="badge neutro">inativa</span> <span class="muted">${esc((c.higgsfield && c.higgsfield.motivo) || '')}</span>`}</dd>
     <dt>Webhook</dt><dd>${c.webhook.configurado ? `token definido · caminho ${esc(c.webhook.caminho)} (exige URL pública)` : '<span class="muted">não configurado: comentários e marcações são lidos a cada coleta</span>'}</dd>
   </dl>`;
+  await mostrarAppMetricasConfig(c.app_metricas);
 }
+
+// App WilPrintFlow: a senha é gerada aqui no navegador, copiada para o Lovable e só então salva no Radar.
+async function mostrarAppMetricasConfig(cfg) {
+  const m = await api('/api/app-metricas?dias=30').catch(() => null);
+  $('#cfg-app-url').value = cfg.url || cfg.url_padrao;
+  const leitura = !m || !m.obtido_em ? 'nenhuma ainda' : `${dataHoraBr(m.obtido_em)} (há ${relativo(m.obtido_em)})`;
+  $('#cfg-app-metricas').innerHTML = `<dl class="defs">
+    <dt>Status</dt><dd>${cfg.configurado ? (m && m.erro ? '<span class="badge ERRO">com erro</span>' : '<span class="badge CLIENTE">ligado</span>') : '<span class="badge neutro">sem senha</span>'}</dd>
+    <dt>Senha</dt><dd>${cfg.configurado ? `salva (${fmt(cfg.tamanho_senha)} caracteres)` : '–'}</dd>
+    <dt>Última leitura</dt><dd>${leitura}</dd>
+    ${m && m.erro ? `<dt>Erro</dt><dd class="neg">${esc(m.erro.mensagem)} <span class="muted">(${dataHoraBr(m.erro.em)})</span></dd>` : ''}
+  </dl>`;
+}
+$('#btn-app-token-gerar').addEventListener('click', async () => {
+  const c = await api('/api/config').catch(() => null);
+  if (c && c.app_metricas.configurado && !confirm('Já existe uma senha salva. Gerar outra? A atual para de valer assim que você salvar a nova; cole a nova no Lovable também.')) return;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const senha = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const campo = $('#cfg-app-token');
+  campo.value = senha; campo.type = 'text';
+  toast('Senha gerada. Copie, cole no Lovable (RADAR_METRICAS_TOKEN) e depois clique em Salvar e testar.', 'ok');
+});
+$('#btn-app-token-copiar').addEventListener('click', async () => {
+  const v = $('#cfg-app-token').value.trim();
+  if (!v) return toast('Gere ou cole a senha primeiro', 'erro');
+  try { await navigator.clipboard.writeText(v); toast('Senha copiada', 'ok'); }
+  catch { $('#cfg-app-token').type = 'text'; $('#cfg-app-token').select(); toast('Não consegui copiar sozinho: a senha está selecionada, use Ctrl+C', 'erro'); }
+});
+$('#form-app-metricas').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const body = { url: $('#cfg-app-url').value.trim() };
+  const senha = $('#cfg-app-token').value.trim();
+  if (senha) body.token = senha;
+  const c = await api('/api/config').catch(() => null);
+  if (!senha && !(c && c.app_metricas.configurado)) return toast('Gere ou cole a senha antes de salvar', 'erro');
+  try {
+    const r = await api('/api/config/app-metricas', { metodo: 'POST', body });
+    $('#cfg-app-token').value = ''; $('#cfg-app-token').type = 'password';
+    toast(r.teste.ok ? 'Ligado: trials e assinaturas já aparecem na Visão geral' : `Salvo, mas o teste falhou: ${r.teste.erro}`, r.teste.ok ? 'ok' : 'erro');
+    carregarConfig();
+  } catch (e) { toast(e.message, 'erro'); }
+});
+$('#btn-app-metricas-remover').addEventListener('click', async () => {
+  if (!confirm('Remover a senha do app e os números guardados? O indicador some da Visão geral.')) return;
+  await api('/api/config/app-metricas', { metodo: 'DELETE' });
+  toast('Ligação com o app removida'); carregarConfig();
+});
 $('#form-token').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const token = $('#cfg-token').value.trim();
