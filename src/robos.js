@@ -35,7 +35,9 @@ const FICHAS = [
   { id: 'gil', nome: 'GIL', cargo: 'Analista do funil (onde vaza)', area: 'bastidores', cor: '#a78bfa', ciclos: ['gil'], icone: '🔬' },
   { id: 'rei', nome: 'REI', cargo: 'Relatório semanal', area: 'bastidores', cor: '#a78bfa', ciclos: ['relatorio'], icone: '📊' },
   { id: 'tele', nome: 'TELÉ', cargo: 'Telegram: alertas e prévias', area: 'bastidores', cor: '#a78bfa', ciclos: ['telegram'], icone: '📱' },
-  { id: 'fox', nome: 'FOX', cargo: 'Follow-up por DM', area: 'instagram', cor: '#94a3b8', ciclos: ['followup'], icone: '🔁' },
+  // somenteLigado: fora da sala enquanto `agente_followup=0` (17/10/2026, Isaac: "se foi desativada, retire do painel");
+  // religando o follow-up, ela volta sozinha
+  { id: 'fox', nome: 'FOX', cargo: 'Follow-up por DM', area: 'instagram', cor: '#94a3b8', ciclos: ['followup'], icone: '🔁', somenteLigado: true },
 ];
 
 // Último registro de cada ciclo nas últimas 36 h (uma consulta só)
@@ -113,7 +115,7 @@ function listar(status, extras = {}) {
     fox: { ligado: Number(c.followup) === 1, hoje: Number(c.followup) === 1 ? 'ligado' : 'substituído pelo segundo toque (BETO)' },
   };
 
-  return FICHAS.map((f) => {
+  return FICHAS.filter((f) => !f.somenteLigado || (dados[f.id] && dados[f.id].ligado)).map((f) => {
     const d = dados[f.id] || {};
     const ultimo = f.ciclos.map((k) => ult[k]).filter(Boolean).sort((a, b) => b.criado_em.localeCompare(a.criado_em))[0] || null;
     const trabalhando = d.trabalhando || ocupadoPor === f.id;

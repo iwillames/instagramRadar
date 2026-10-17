@@ -409,6 +409,37 @@ async function gerarAbordagem(lead, post) {
   const t = abordagemTemplate(lead, post);
   return { texto: t.texto, gerado_por: 'template', segmento: t.segmento, reel: t.reel, variante: 'T' };
 }
+// Reescreve uma abordagem que ainda não saiu, pelo mesmo caminho da prospecção (redator + supervisor; não é cliente ou
+// reprovada 2x = lead descartado). 17/10/2026: com a API do Claude fora, 15 abordagens nasceram em template, sem
+// supervisor, e iam sair sozinhas no autônomo. Enquanto gera, a linha fica PENDENTE para o envio não pegar o texto antigo.
+async function regerarAbordagem(envioId, { pendente = false } = {}) {
+  const e = db.prepare('SELECT * FROM envios WHERE id=?').get(envioId);
+  if (!e || e.tipo !== 'abordagem' || !['PENDENTE', 'APROVADO'].includes(e.status)) throw new Error('Só abordagem que ainda não saiu');
+  const lead = e.lead_id && leads.obterLead(e.lead_id);
+  if (!lead) throw new Error('Lead não encontrado');
+  const url = (/post (https:\S+)/.exec(e.motivo || '') || [])[1];
+  const post = url ? db.prepare('SELECT p.*, h.tag FROM posts_hashtag p LEFT JOIN hashtags h ON h.id=p.hashtag_id WHERE p.permalink=?').get(url) : null;
+  if (!post) throw new Error('Post que motivou a abordagem não encontrado');
+  const antes = e.status;
+  if (db.prepare("UPDATE envios SET status='PENDENTE' WHERE id=? AND status IN ('PENDENTE','APROVADO')").run(e.id).changes !== 1) throw new Error('A abordagem saiu da fila enquanto eu preparava');
+  const devolver = () => db.prepare("UPDATE envios SET status=? WHERE id=? AND status='PENDENTE'").run(antes, e.id);
+  let ab;
+  try { ab = await gerarAbordagem(lead, post); } catch (err) { devolver(); throw err; }
+  if (ab.descartar) {
+    db.prepare("UPDATE envios SET status='CANCELADO', motivo=? WHERE id=? AND status='PENDENTE'").run(`${e.motivo} · cancelada ao reescrever: ${ab.motivo}`.slice(0, 1000), e.id);
+    leads.atualizarLead(lead.id, { status: 'DESCARTADO', observacoes: `Agente: ${ab.motivo}` });
+    registrar('info', 'prospectar', `@${lead.username} descartado ao reescrever a abordagem #${e.id}: ${ab.motivo}`);
+    return { id: e.id, username: lead.username, resultado: 'descartado', motivo: ab.motivo };
+  }
+  if (ab.gerado_por !== 'ia') { devolver(); return { id: e.id, username: lead.username, resultado: 'IA indisponível, texto mantido', status: antes }; }
+  const status = pendente ? 'PENDENTE' : antes;
+  const motivo = `${String(e.motivo || '').replace(/ · supervisor: .*$/, '')} · supervisor: ${ab.supervisao} · reescrita em ${agora().slice(0, 10)}`;
+  db.prepare("UPDATE envios SET texto=?, gerado_por=?, status=?, motivo=?, variante=? WHERE id=? AND status='PENDENTE'")
+    .run(ab.texto, ab.gerado_por, status, motivo, ab.variante || 'B', e.id);
+  leads.atualizarLead(lead.id, { ia_abordagem: ab.texto });
+  registrar('info', 'prospectar', `Abordagem #${e.id} para @${lead.username} reescrita pela IA (${ab.supervisao}) → ${status}`);
+  return { id: e.id, username: lead.username, resultado: 'reescrita', status, supervisao: ab.supervisao, texto: ab.texto };
+}
 // Grava a variante do teste A/B na abordagem recém-enfileirada deste lead
 function marcarVariante(leadId, variante) {
   try { db.prepare("UPDATE envios SET variante=? WHERE id=(SELECT MAX(id) FROM envios WHERE lead_id=? AND tipo='abordagem')").run(variante || 'A', leadId); } catch { /* coluna nova: nunca derruba a prospecção */ }
@@ -456,6 +487,9 @@ async function gerarResposta(lead, historico) {
     const info = {}, info2 = {};   // recebem a conta da peça feita em código, que vai junto para o supervisor
     try { texto = await iaMod.responderConversa(conversa, msgs, lead, info); }
     catch (e) { registrar('aviso', 'monitorar', `IA falhou ao responder @${lead.username}: ${e.message}; usando template.`); }
+    // 17/10/2026: com a API do Claude fora (limite de gasto), o template saía APROVADO no autônomo e a @rhinostudio3d
+    // recebeu o pedido de números em resposta a um "amanhã respondemos". IA configurada que não respondeu = decisão do Isaac.
+    if (!texto) return { texto: conteudo.respostaPadrao(ultima ? ultima.texto : '', lead), gerado_por: 'template', revisar: true, motivoRevisar: 'IA fora do ar' };
     if (texto && semResposta(texto)) return { semResposta: true, texto: '', gerado_por: 'ia' };
     // lead perguntou algo e a IA escreveu sobre a conversa: não serve; vai o template, PENDENTE para o Isaac
     if (texto && meta(texto)) return { texto: conteudo.respostaPadrao(ultima ? ultima.texto : '', lead), gerado_por: 'template', revisar: true };
@@ -1325,12 +1359,12 @@ async function monitorar({ extras = [] } = {}) {
       }
       resp.texto = comUtm(resp.texto, leadCompleto.username);
       const status = !resp.revisar && cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
-      const motivo = `${resp.revisar ? 'Supervisor reprovou 2x, revisar antes de enviar · ' : ''}Lead disse: "${ultima.texto.slice(0, 200)}"`;
+      const motivo = `${resp.revisar ? `${resp.motivoRevisar || 'Supervisor reprovou 2x'}, revisar antes de enviar · ` : ''}Lead disse: "${ultima.texto.slice(0, 200)}"`;
       db.prepare('INSERT INTO envios(lead_id, username, tipo, texto, motivo, status, gerado_por, criado_em) VALUES(?,?,?,?,?,?,?,?)')
         .run(lead.id, lead.username, 'resposta', resp.texto, motivo, status, resp.gerado_por, agora());
       resumo.replicas++;
       anotar(`replica_${status.toLowerCase()}_${resp.gerado_por}`);
-      registrar('info', 'monitorar', `Réplica para @${lead.username} ${status} (${resp.gerado_por}${resp.revisar ? ', reprovada 2x: aguarda o Isaac' : ''})`);
+      registrar('info', 'monitorar', `Réplica para @${lead.username} ${status} (${resp.gerado_por}${resp.revisar ? `, ${resp.motivoRevisar || 'reprovada 2x'}: aguarda o Isaac` : ''})`);
     }
     definirConfig('agente_ultimo_monitorar', agora());
     return resumo;
@@ -1761,6 +1795,6 @@ function status() {
 }
 
 module.exports = {
-  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, acompanharTrials, gerarMensagemTrial, segundoToqueUm, candidatosSegundoToque, varrerRespostasPerdidas, candidatosRespostasPerdidas, leadDoItem, retomadaTemplate, gerarResposta, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
+  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, acompanharTrials, gerarMensagemTrial, segundoToqueUm, candidatosSegundoToque, varrerRespostasPerdidas, candidatosRespostasPerdidas, leadDoItem, retomadaTemplate, gerarResposta, regerarAbordagem, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
   registrar, logRecente, abordagemTemplate, followupTemplate, qualificar, garantirNavegador, CATALOGO_REELS,
 };

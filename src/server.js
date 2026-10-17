@@ -1129,7 +1129,12 @@ rota('DELETE', '/api/envios/:id', ({ params }) => {
 rota('POST', '/api/envios/:id/regerar', async ({ params, body }) => {
   const e = obterEnvio(params.id);
   if (!e) throw new ErroHttp(404, 'Envio não encontrado');
-  if (e.tipo !== 'resposta' || !['PENDENTE', 'APROVADO'].includes(e.status)) throw new ErroHttp(400, 'Só réplica que ainda não saiu');
+  // abordagem: reescrita pela IA + supervisor (17/10/2026, as que nasceram em template com a API fora)
+  if (e.tipo === 'abordagem') {
+    try { return await agente.regerarAbordagem(e.id, { pendente: !!(body && body.pendente) }); }
+    catch (err) { throw new ErroHttp(400, err.message); }
+  }
+  if (e.tipo !== 'resposta' || !['PENDENTE', 'APROVADO'].includes(e.status)) throw new ErroHttp(400, 'Só réplica ou abordagem que ainda não saiu');
   const lead = e.lead_id && leads.obterLead(e.lead_id);
   if (!lead) throw new ErroHttp(404, 'Lead não encontrado');
   const historico = db.prepare('SELECT m.minha, m.texto FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id)
@@ -1145,7 +1150,7 @@ rota('POST', '/api/envios/:id/regerar', async ({ params, body }) => {
   }
   const cfg = agente.obterCfg();
   const status = !(body && body.pendente) && !r.revisar && cfg.modo === 'autonomo' && Number(cfg.responder_auto) === 1 ? 'APROVADO' : 'PENDENTE';
-  const nota = r.revisar ? 'Supervisor reprovou 2x, revisar antes de enviar · ' : '';
+  const nota = r.revisar ? `${r.motivoRevisar || 'Supervisor reprovou 2x'}, revisar antes de enviar · ` : '';
   const ultima = historico[historico.length - 1].texto || '';
   db.prepare("UPDATE envios SET texto=?, gerado_por=?, status=?, erro=NULL, motivo=? WHERE id=? AND status IN ('PENDENTE','APROVADO')")
     .run(agente.comUtm(r.texto, lead.username), r.gerado_por, status, `${nota}Regerada em ${agora().slice(0, 10)} · Lead disse: "${ultima.slice(0, 200)}"`, e.id);
