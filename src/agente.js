@@ -124,7 +124,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['video_diario_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'retomada', 'retomada_auto','aquecer', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
+const CHAVES_RASTREADAS = ['video_diario_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'retomada', 'retomada_auto','aquecer', 'aquecer_horas', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -233,6 +233,12 @@ function ultimoEnvio() {
 let ultimaTentativaEnvioMs = 0;
 function tamanhoFila() {
   return db.prepare("SELECT status, COUNT(*) AS n FROM envios WHERE status IN ('PENDENTE','APROVADO') GROUP BY status").all()
+    .reduce((acc, r) => ({ ...acc, [r.status]: r.n }), { PENDENTE: 0, APROVADO: 0 });
+}
+// 16/10/2026 (Isaac): o teto da fila (max_fila) vale só para abordagens a frio. Réplicas à espera do Isaac,
+// retomadas PENDENTES e follow-ups pausados ocupavam 27 das 40 vagas e a prospecção parou às 11:07 com a fila "cheia".
+function filaFria() {
+  return db.prepare("SELECT status, COUNT(*) AS n FROM envios WHERE tipo='abordagem' AND status IN ('PENDENTE','APROVADO') GROUP BY status").all()
     .reduce((acc, r) => ({ ...acc, [r.status]: r.n }), { PENDENTE: 0, APROVADO: 0 });
 }
 const limpar = (t) => String(t || '').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/#\S+/g, '').replace(/\s+/g, ' ').trim();
@@ -455,14 +461,21 @@ async function gerarResposta(lead, historico) {
     if (texto && meta(texto)) return { texto: conteudo.respostaPadrao(ultima ? ultima.texto : '', lead), gerado_por: 'template', revisar: true };
     if (texto) {
       try {
-        const av = await iaMod.supervisionar({ tipo: 'resposta', texto, lead, historico, calculo: info.calc });
-        if (av.aprovado) return { texto, gerado_por: 'ia', supervisao: 'aprovado' };
+        // Valor em R$ que não está na conversa nem na conta feita em código reprova, mesmo com o supervisor aprovando
+        // (calcMod.valoresNovos: em 16/10/2026 ele aprovou um custo de kit inventado).
+        const inventados = (t, calc) => calcMod.valoresNovos(t, historico, calc);
+        let av = await iaMod.supervisionar({ tipo: 'resposta', texto, lead, historico, calculo: info.calc });
+        const novos1 = av.aprovado ? inventados(texto, info.calc) : [];
+        if (av.aprovado && !novos1.length) return { texto, gerado_por: 'ia', supervisao: 'aprovado' };
+        if (novos1.length) av = { aprovado: false, problemas: [`valor em R$ que não está na conversa: ${novos1.join(', ')}`], sugestao: `tire ${novos1.join(', ')}: não faça conta nem estimativa; cite só valores que o lead escreveu` };
         registrar('info', 'monitorar', `Supervisor reprovou réplica a @${lead.username}: ${(av.problemas || []).join('; ').slice(0, 200)}`);
         // segunda tentativa com a correção pedida
         const texto2 = await iaMod.responderConversa(conversa, [...msgs, { minha: 1, texto: `[instrução interna, não enviar: reescreva a resposta corrigindo: ${av.sugestao || av.motivo}. Versão reprovada: "${texto}"]` }], lead, info2);
         if (semResposta(texto2)) return { semResposta: true, texto: '', gerado_por: 'ia' };
         const av2 = meta(texto2) ? { aprovado: false } : await iaMod.supervisionar({ tipo: 'resposta', texto: texto2, lead, historico, calculo: info2.calc });
-        if (av2.aprovado) return { texto: texto2, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
+        const novos2 = av2.aprovado ? inventados(texto2, info2.calc) : [];
+        if (novos2.length) registrar('info', 'monitorar', `Réplica a @${lead.username} citou valor fora da conversa (${novos2.join(', ')}); não sai.`);
+        if (av2.aprovado && !novos2.length) return { texto: texto2, gerado_por: 'ia', supervisao: 'aprovado na 2ª rodada' };
         // 11/10/2026: @dcem3d mandou "02hrs 26g" e a reserva pedia os números de novo. Se o lead já deu peso e
         // horas, a reserva é a conta escrita em código (valores conferidos por construção), nunca o pedido de números.
         const calcReserva = await contaDeReserva(msgs);
@@ -523,9 +536,9 @@ async function prospectar({ limite = 5 } = {}) {
   const resumo = { analisados: 0, novos_leads: 0, abordagens: 0, descartados: 0, erros: 0 };
   try {
     const cfg = obterCfg();
-    const fila = tamanhoFila();
+    const fila = filaFria();
     if (fila.PENDENTE + fila.APROVADO >= cfg.max_fila) {
-      registrar('info', 'prospectar', `Fila cheia (${fila.PENDENTE + fila.APROVADO}/${cfg.max_fila}); nada a prospectar.`);
+      registrar('info', 'prospectar', `Fila de abordagens cheia (${fila.PENDENTE + fila.APROVADO}/${cfg.max_fila}); nada a prospectar.`);
       return resumo;
     }
     const conta = await garantirNavegador('prospectar');
@@ -628,7 +641,7 @@ async function prospectarInteracoes(cfg, vagas) {
 async function followUps({ limite = 5 } = {}) {
   const cfg = obterCfg();
   const resumo = { candidatos: 0, criados: 0 };
-  const fila = tamanhoFila();
+  const fila = filaFria();
   let vagas = Math.min(limite, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
   if (vagas <= 0) return resumo;
   const desde = new Date(Date.now() - cfg.followup_dias * 86400000).toISOString();
@@ -695,7 +708,7 @@ async function retomadas({ limite = 2, simular = false, ignorarDia = false } = {
   if (!ignorarDia && !retomadaLiberada(cfg)) { resumo.pulado = `fora do dia/horário da retomada (dias ${cfg.retomada_dias_semana}, ${cfg.retomada_janela})`; return resumo; }
   const inicioUtc = new Date(`${hojeLocal()}T00:00:00`).toISOString();
   const criadasHoje = db.prepare("SELECT COUNT(*) n FROM envios WHERE tipo='retomada' AND criado_em >= ?").get(inicioUtc).n;
-  const fila = tamanhoFila();
+  const fila = filaFria();
   let vagas = simular ? Infinity : Math.min(limite, cfg.retomada_max_dia - criadasHoje, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
   if (vagas <= 0) { resumo.pulado = `sem vaga (criadas hoje ${criadasHoje}/${cfg.retomada_max_dia}, fila ${fila.PENDENTE + fila.APROVADO}/${cfg.max_fila})`; return resumo; }
   const candidatos = db.prepare(`SELECT l.* FROM leads l WHERE l.status='RESPONDEU'
@@ -757,7 +770,7 @@ async function gerarMensagemTrial(lead, ctx, toque, historico = []) {
 async function acompanharTrials({ limite = 3, simular = false } = {}) {
   const cfg = obterCfg();
   const resumo = { candidatos: 0, criados: 0, pulados: [], textos: [] };
-  const fila = tamanhoFila();
+  const fila = filaFria();
   let vagas = simular ? Infinity : Math.min(limite, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
   if (vagas <= 0) { resumo.pulado = `fila cheia (${fila.PENDENTE + fila.APROVADO}/${cfg.max_fila})`; return resumo; }
   for (const t of trials.listar()) {

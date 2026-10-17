@@ -289,4 +289,37 @@ function iniciar(deps) {
   }, 60000).unref();
 }
 
-module.exports = { iniciar, executar, estado, temaCampeao };
+// Episódio da Lara gerado ANTES do dia (16/10/2026, pedido do Isaac: testar o caminho e conferir a fala antes da estreia).
+// Mesmo quadro com a referência dela + Wan 2.7 do diário; pronto, o vídeo fica em lara_prontos e o diário usa ele no dia
+// sem gastar de novo. Vai ao Telegram com a fala roteirizada para o Isaac ouvir e conferir. Nada é publicado aqui.
+let antecipando = null;
+async function anteciparLara(chave) {
+  const ep = lara.EPISODIOS.find((e) => e.chave === chave);
+  if (!ep) throw new Error(`episódio "${chave}" não existe`);
+  if (ep.video_url || lara.prontos()[chave]) throw new Error(`"${ep.titulo}" já tem vídeo pronto`);
+  if (antecipando) throw new Error(`já estou gerando "${antecipando}"`);
+  if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
+  const custo = 13; // Wan 2.7 de 8 s (12) + quadro
+  const orc = await orcamento.checar(d.hfMcp, custo);
+  if (!orc.ok) throw new Error(`orçamento: ${orc.motivo}`);
+  antecipando = ep.titulo;
+  const videoId = d.criarVideo({ tema: `Lara · ${ep.titulo}`, prompt_imagem: lara.promptImagem(ep), prompt_video: lara.promptVideo(ep), modelo: lara.MODELO, semIa: true, referencias: [lara.REFERENCIA] });
+  log('info', `Lara Layer: gerando "${ep.titulo}" antes do dia (~${custo} créditos, vídeo #${videoId})`);
+  (async () => {
+    let v = null; const inicio = Date.now();
+    while (Date.now() - inicio < 35 * 60000) { await dormir(20000); v = d.obterVideo(videoId); if (v && v.status !== 'GERANDO') break; }
+    orcamento.registrarGasto(custo);
+    if (!v || v.status !== 'PRONTO') {
+      log('erro', `Lara Layer: "${ep.titulo}" antecipado não ficou pronto (${v ? `${v.status}: ${v.erro || ''}` : 'tempo esgotado'})`);
+      avisar(`⚠️ <b>Lara Layer</b>: o episódio "${esc(ep.titulo)}" não ficou pronto (${esc(v ? v.erro || v.status : 'tempo esgotado')}).`);
+      return;
+    }
+    lara.guardarPronto(chave, { video_url: v.video_url, video_id: videoId });
+    log('info', `Lara Layer: "${ep.titulo}" pronto e guardado para o dia dele (vídeo #${videoId})`);
+    const fala = lara.falas(ep).map((f) => `“${esc(f)}”`).join(' / ');
+    try { await d.telegram.enviarMidia('video', v.video_url, `🎬 <b>Lara Layer · episódio antecipado</b>\n${esc(ep.titulo)}\n\nFala do roteiro: ${fala}\n\nConfere a fala com o som ligado. Ele fica guardado para o dia dele; nada foi publicado.`.slice(0, 1000)); } catch { /* opcional */ }
+  })().catch((e) => log('erro', `Lara Layer antecipada: ${e.message}`)).finally(() => { antecipando = null; });
+  return { ok: true, chave, video: videoId, custo };
+}
+
+module.exports = { iniciar, executar, estado, temaCampeao, anteciparLara };

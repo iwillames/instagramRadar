@@ -26,6 +26,17 @@ const INTENCOES = {
   outro: 'Nenhuma das anteriores.',
 };
 
+// Como a decisão aparece no robô JEV da sala (Ao vivo) e na linha do tempo
+const ROTULOS = {
+  pergunta_preco: 'perguntou o preço', quer_testar: 'quer testar', pergunta_como_funciona: 'quer saber como funciona',
+  ja_tem_metodo: 'já tem método', mandou_numeros: 'mandou os números', conta_operacao: 'contou da operação',
+  recusou_ou_encerrou: 'encerrou ou recusou', quer_falar_com_pessoa: 'quer falar com uma pessoa', automatica: 'resposta automática',
+  reclamacao: 'reclamou', outro: 'outro assunto',
+};
+// Direto no agente_log (ciclo 'jev'), sem aviso no Telegram: uma linha por mensagem decidida
+const registrar = (nivel, texto) => { try { db.prepare('INSERT INTO agente_log(nivel, ciclo, texto, criado_em) VALUES(?,?,?,?)').run(nivel, 'jev', String(texto).slice(0, 500), agora()); } catch { /* log nunca derruba */ } };
+const num = (x, casas = 2) => (x == null ? '–' : Number(x).toFixed(casas).replace('.', ','));
+
 const disponivel = () => Boolean(config.jev.lerChave());
 
 async function chamar(state, questions, { timeoutMs = 10000 } = {}) {
@@ -81,10 +92,13 @@ async function registrarSombra({ lead, historico, ultimaTexto, origem = 'monitor
   if (ja) return ja.id;
   try {
     const d = await decidirResposta({ historico, ultimaTexto });
-    return Number(db.prepare(`INSERT INTO jev_decisoes(lead_id, username, mensagem, intencao, confianca, probabilidades, automatica, quer_humano, interesse, radar, origem, latencia_ms, criado_em)
+    const id = Number(db.prepare(`INSERT INTO jev_decisoes(lead_id, username, mensagem, intencao, confianca, probabilidades, automatica, quer_humano, interesse, radar, origem, latencia_ms, criado_em)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(lead.id, lead.username, String(ultimaTexto), d.intencao, d.confianca, JSON.stringify(d.probabilidades || {}),
       d.automatica, d.quer_humano, d.interesse, radar, origem, d.latencia_ms, agora()).lastInsertRowid);
+    if (origem !== 'backtest') registrar('info', `@${lead.username}: ${ROTULOS[d.intencao] || d.intencao} (confiança ${num(d.confianca)}) · interesse ${num(d.interesse, 1)} de 3`);
+    return id;
   } catch (e) {
+    if (origem !== 'backtest') registrar('erro', `@${lead.username}: não consegui decidir (${String(e.message).slice(0, 160)})`);
     return Number(db.prepare('INSERT INTO jev_decisoes(lead_id, username, mensagem, radar, origem, erro, criado_em) VALUES(?,?,?,?,?,?,?)')
       .run(lead.id, lead.username, String(ultimaTexto), radar, origem, String(e.message).slice(0, 300), agora()).lastInsertRowid);
   }

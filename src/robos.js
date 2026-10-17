@@ -23,7 +23,7 @@ const FICHAS = [
   { id: 'ze', nome: 'ZÉ', cargo: 'Responde nossos comentários', area: 'instagram', cor: '#ff5c8a', ciclos: ['comentarios'], icone: '💬' },
   { id: 'luna', nome: 'LUNA', cargo: 'Retomada de conversas', area: 'instagram', cor: '#60a5fa', ciclos: ['retomada'], icone: '🤝' },
   { id: 'iris', nome: 'ÍRIS', cargo: 'Acompanha quem está no teste', area: 'instagram', cor: '#4ade80', ciclos: ['trial'], icone: '🧪' },
-  { id: 'jev', nome: 'JEV', cargo: 'Decide a intenção das respostas (teste em paralelo)', area: 'bastidores', cor: '#38bdf8', ciclos: ['jev'], icone: '🧠' },
+  { id: 'jev', nome: 'JEV', cargo: 'Entende cada resposta do lead (modo sombra)', area: 'instagram', cor: '#38bdf8', ciclos: ['jev'], icone: '🧠' },
   { id: 'fio', nome: 'FIO', cargo: 'Fontes de leads (hashtags)', area: 'bastidores', cor: '#ff8a1f', ciclos: ['fontes'], icone: '🧭' },
   { id: 'max', nome: 'MAX', cargo: 'Coleta da conta e hashtags', area: 'bastidores', cor: '#ff8a1f', ciclos: [], icone: '📥' },
   { id: 'dado', nome: 'DADO', cargo: 'Métricas do app', area: 'bastidores', cor: '#4ade80', ciclos: [], icone: '📈' },
@@ -78,9 +78,16 @@ function listar(status, extras = {}) {
     luna: { ligado: agenteLigado && Number(c.retomada) === 1, hoje: `${n("SELECT COUNT(*) n FROM envios WHERE tipo='retomada' AND status='ENVIADO' AND enviado_em >= ?", ini)} enviada(s)`, proximo: 'qui e sáb, 09–12 h' },
     iris: { ligado: agenteLigado && Number(c.trial) === 1, hoje: `${n('SELECT COUNT(*) n FROM trials_app')} pessoa(s) autorizaram`, proximo: 'de hora em hora, na janela fria' },
     jev: (() => {
-      let n = 0, desde = new Date(Date.now() - 86400000).toISOString();
-      try { n = db.prepare('SELECT COUNT(*) n FROM jev_decisoes WHERE criado_em >= ? AND erro IS NULL').get(desde).n; } catch { n = 0; }
-      return { ligado: require('./jev').disponivel(), hoje: `${n} decisão(ões) em 24 h · modo sombra`, proximo: 'a cada resposta de lead' };
+      // Só as respostas de hoje (o backtest com conversas antigas não conta); trabalhando = decidiu no último minuto e meio
+      let n = 0, ult = null;
+      try {
+        n = db.prepare("SELECT COUNT(*) n FROM jev_decisoes WHERE criado_em >= ? AND erro IS NULL AND origem <> 'backtest'").get(ini).n;
+        ult = (db.prepare("SELECT MAX(criado_em) m FROM jev_decisoes WHERE origem <> 'backtest'").get() || {}).m;
+      } catch { n = 0; }
+      return {
+        ligado: require('./jev').disponivel(), trabalhando: Boolean(ult && Date.now() - Date.parse(ult) < 90000),
+        hoje: `${n} resposta(s) entendida(s) hoje · modo sombra`, proximo: 'a cada resposta de lead',
+      };
     })(),
     fio: { ligado: true, hoje: `${n('SELECT COUNT(*) n FROM hashtags WHERE ativa=1')} hashtags ativas · ${n("SELECT COUNT(*) n FROM hashtags WHERE ativa=1 AND origem_fonte='robo'")} em teste`, proximo: fontesUlt ? `próxima rodada ${diaHora(new Date(Date.parse(fontesUlt) + 3 * 86400000).toISOString())}` : 'em breve' },
     max: { ligado: true, hoje: coleta.inicio ? `última ${hora(coleta.inicio)} · ${coleta.status}` : 'sem coleta ainda', proximo: extras.proximaColeta ? `próxima ${hora(extras.proximaColeta)}` : null, erro: coleta.status && !/^OK/i.test(coleta.status) },

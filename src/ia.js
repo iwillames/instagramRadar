@@ -263,6 +263,11 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
     : calculo
     ? `\nCONTA FEITA PELO SISTEMA (em código, com a fórmula da calculadora; os valores em R$ do texto já foram conferidos contra ela; NÃO reprove por eles nem por faltar tarifa, preço do filamento ou outro parâmetro, que entram com valor padrão):\n${calcMod.blocoParaIA(calculo)}\n`
     : '';
+  // 16/10/2026: na varredura das respostas perdidas o redator é mandado pedir desculpa pela demora e o supervisor
+  // reprovava justamente isso; 7 de 9 conversas caíram no template e ficaram paradas o dia inteiro na fila do Isaac.
+  const blocoAtraso = tipo === 'resposta' && lead && lead.__atrasada
+    ? '\nATRASO: a mensagem do lead ficou dias sem resposta nossa. Um pedido de desculpa curto pela demora no começo é OBRIGATÓRIO aqui: NÃO reprove por ele (reprove só se for longo ou explicar o motivo).\n'
+    : '';
   const resp = await obterCliente().messages.create({
     model: config.ia.modeloLeve,
     max_tokens: 1024,
@@ -273,6 +278,7 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
       content: `${criterios}\n\nPERFIL DO LEAD:\n${JSON.stringify({ username: lead.username, nome: lead.nome, bio: lead.biografia, seguidores: lead.seguidores, conta_profissional: lead.eh_business === 1, origem: lead.origem, post_ou_contexto: contexto }, null, 1)}\n`
         + (historico.length ? `\nCONVERSA ATÉ AQUI:\n${historico.map((m) => `${m.lado === 'nos' ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n')}\n` : '')
         + blocoCalculo
+        + blocoAtraso
         + `\nTEXTO A AVALIAR:\n"""${texto}"""`,
     }],
   });

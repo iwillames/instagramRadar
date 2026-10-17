@@ -16,9 +16,11 @@ const IMAGEM_URL = 'https://d8j0ntlcm91z4.cloudfront.net/user_3HgL5zXiLd2z2OjbGg
 const MODELO = 'wan2_7_lara';
 
 const QUEM = 'the SAME woman as the reference image (long wavy dark-brown hair with ONE bright orange streak on the front, black rectangular glasses, black hoodie with orange drawstrings and orange cuffs over a white t-shirt, small silver pendant shaped like a 3D printer nozzle)';
-const ESTUDIO = 'her bright modern 3D printing studio: 3D printers working, shelves with orange, black and white filament spools, small orange printed figures';
+const ESTUDIO = 'her modern 3D printing studio: 3D printers working, shelves with orange, black and white filament spools, small orange printed figures';
 const PRONUNCIA = 'When she says the brand name "WilPrintFlow", pronounce it in Brazilian Portuguese as "Uíl Print Flôu".';
-const FINAL = 'Handheld creator-style framing, soft natural light. Voice clear and in front of the music. No text on screen, no subtitles, no logos.';
+// Falas (16/10/2026, pedido do Isaac: "quero atenção às falas"): sotaque brasileiro, ritmo natural, palavra por palavra do roteiro
+const FALA = 'She speaks natural Brazilian Portuguese with a Brazilian accent (from Brazil, never European Portuguese), at a relaxed conversational pace, and says EXACTLY the quoted words, without adding, skipping or changing any word.';
+const FINAL = 'Handheld creator-style framing; lighting as described in the scene (soft natural daylight unless the scene says otherwise). Voice clear and in front of the music. No text on screen, no subtitles, no logos.';
 const HASH = '#impressao3d #impressora3d #maker #empreendedorismo';
 
 // cena = quadro inicial (gerado a partir da referência); video = o que acontece e a fala; legenda fecha com pergunta
@@ -52,12 +54,12 @@ const EPISODIOS = [
     titulo_tiktok: 'O sistema me avisou que eu ia vender no prejuízo 😳 #impressao3d #precificacao' },
   { chave: 'dica-fio', titulo: 'Teia de aranha na peça', tipo: 'dica',
     cena: 'She holds up a small orange 3D printed figure covered in thin plastic strings (stringing), making an amused disgusted face.',
-    video: 'She pinches one of the plastic strings, raises an eyebrow and says in Brazilian Portuguese: "Teia de aranha na peça? Seca o filamento. A umidade é o fantasma do PLA." Music: spooky comedic theme that turns into a cheerful tune on the tip.',
+    video: 'She pinches one of the plastic strings, raises an eyebrow and says in Brazilian Portuguese: "Teia de aranha na peça? Seca o filamento. A umidade é o fantasma do PLA." She pronounces "PLA" letter by letter the Brazilian way: "pê-ele-á". Music: spooky comedic theme that turns into a cheerful tune on the tip.',
     legenda: `Peça cheia de fiapos parecendo teia de aranha? Muitas vezes é filamento úmido. Uma secagem resolve antes de você mexer em mil configurações.\n\nVocê seca o seu filamento ou vai na fé? 👇\n\n${HASH} #dicasimpressao3d #filamento`,
     titulo_tiktok: 'Teia de aranha na peça? O culpado é esse 👻 #impressao3d #dicas3d' },
   { chave: 'quem-me-deve', titulo: 'Quem me deve, em uma tela', tipo: 'sistema',
     cena: 'She holds an old messy paper notebook full of scribbled names in one hand and a laptop in the other, comparing them with a skeptical look.',
-    video: `She drops the paper notebook on the desk, turns the laptop to the camera and says in Brazilian Portuguese: "Quem me deve? Uma tela no WilPrintFlow, e o caderninho de fiado aposentou." ${PRONUNCIA} Music: playful upbeat track.`,
+    video: `She drops the paper notebook on the desk, turns the laptop to the camera and says in Brazilian Portuguese: "Quem me deve? Uma tela no WilPrintFlow, e o caderninho de fiado se aposentou." ${PRONUNCIA} Music: playful upbeat track.`,
     legenda: `Caderninho de fiado aposentado. No WilPrintFlow, o relatório de valores em aberto junta o que falta receber, o saldo das peças em lojas e as ordens ainda não cobradas, por cliente, com os vencidos em vermelho.\n\nVocê ainda controla quem te deve no caderno ou no WhatsApp? 👇\n\nTeste grátis de 14 dias: link da bio.\n\n${HASH}`,
     titulo_tiktok: 'Aposentei o caderninho de fiado 📒 #impressao3d #empreendedorismo' },
   { chave: 'bambu-no-celular', titulo: 'Minhas Bambu no celular', tipo: 'sistema',
@@ -67,7 +69,7 @@ const EPISODIOS = [
     titulo_tiktok: 'Minhas Bambu Lab no celular, sem ir até a oficina 📱 #bambulab #impressao3d' },
   { chave: 'dica-primeira-camada', titulo: 'Primeira camada feia', tipo: 'dica',
     cena: 'She leans over the build plate of a 3D printer holding a big magnifying glass over a messy first layer, theatrical detective pose.',
-    video: 'She lowers the magnifying glass, looks at the camera and says in Brazilian Portuguese: "Primeira camada feia, peça inteira feia. Ajusta o Z antes de chorar." Music: detective noir jazz that turns into an upbeat tune.',
+    video: 'She lowers the magnifying glass, looks at the camera and says in Brazilian Portuguese: "Primeira camada feia, peça inteira feia. Ajusta o Z antes de chorar." She pronounces "Z" the Brazilian way: "zê". Music: detective noir jazz that turns into an upbeat tune.',
     legenda: `A primeira camada é a fundação da peça. Se ela sai feia, o resto vem junto. Ajusta a altura do bico (o tal do Z offset) e só depois parte pro desespero.\n\nQual configuração de primeira camada nunca te deixou na mão? 👇\n\n${HASH} #dicasimpressao3d`,
     titulo_tiktok: 'Primeira camada feia = peça feia. Faz isso 🔍 #impressao3d #dicas3d' },
   { chave: 'atacado-sem-prejuizo', titulo: 'Desconto de atacado sem prejuízo', tipo: 'sistema',
@@ -91,12 +93,18 @@ function promptImagem(ep) {
   return `Photorealistic vertical smartphone video still of ${QUEM}, in ${ESTUDIO}. ${ep.cena} Expressive, charismatic creator energy, waist-up. No logos, no brand names, no readable text.`;
 }
 function promptVideo(ep) {
-  return `Vertical realistic smartphone video. Character: ${QUEM}. Setting: ${ESTUDIO}. ${ep.video} ${FINAL}`;
+  return `Vertical realistic smartphone video. Character: ${QUEM}. Setting: ${ESTUDIO}. ${ep.video} ${FALA} ${FINAL}`;
 }
 
 const usados = () => { try { return JSON.parse(obterConfig('lara_usados') || '{}'); } catch { return {}; } };
-function proximo() { const u = usados(); return EPISODIOS.find((e) => !u[e.chave]) || null; }
+// Episódio gerado antes do dia (anteciparLara em video_diario.js): o vídeo fica guardado e o diário usa sem gastar de novo
+const prontos = () => { try { return JSON.parse(obterConfig('lara_prontos') || '{}'); } catch { return {}; } };
+function guardarPronto(chave, info) { const p = prontos(); p[chave] = { em: new Date().toISOString(), ...info }; definirConfig('lara_prontos', JSON.stringify(p)); }
+const comPronto = (e) => (e && !e.video_url && prontos()[e.chave] ? { ...e, video_url: prontos()[e.chave].video_url } : e);
+// As falas roteirizadas do episódio (o que está entre aspas depois de "Portuguese:"), para conferir com a transcrição
+const falas = (e) => [...String(e.video || '').matchAll(/Portuguese:\s*"([^"]+)"/g)].map((m) => m[1]);
+function proximo() { const u = usados(); return comPronto(EPISODIOS.find((e) => !u[e.chave]) || null); }
 function marcarUsado(chave, info = {}) { const u = usados(); u[chave] = { em: new Date().toISOString(), ...info }; definirConfig('lara_usados', JSON.stringify(u)); }
-function fila() { const u = usados(); return EPISODIOS.map((e) => ({ chave: e.chave, titulo: e.titulo, tipo: e.tipo, pronto: Boolean(e.video_url), usado: u[e.chave] || null })); }
+function fila() { const u = usados(); return EPISODIOS.map((e) => ({ chave: e.chave, titulo: e.titulo, tipo: e.tipo, pronto: Boolean(comPronto(e).video_url), usado: u[e.chave] || null })); }
 
-module.exports = { REFERENCIA, FOLHA, IMAGEM_URL, MODELO, EPISODIOS, proximo, marcarUsado, fila, promptImagem, promptVideo };
+module.exports = { REFERENCIA, FOLHA, IMAGEM_URL, MODELO, EPISODIOS, proximo, marcarUsado, fila, promptImagem, promptVideo, prontos, guardarPronto, falas };

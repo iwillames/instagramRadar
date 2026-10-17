@@ -884,6 +884,10 @@ rota('GET', '/api/saude', () => ({ ok: true, pid: process.pid, no_ar_seg: Math.r
 rota('GET', '/api/video-diario', () => videoDiario.estado());
 rota('GET', '/api/serie-humor', ({ query }) => require('./serie_humor').placar({ dias: Math.min(365, Math.max(1, Number(query.dias) || 30)) }));
 // Gera já o vídeo diário (mesmo fluxo das 18:30: prévia no Telegram com botão de cancelar, publicação no horário)
+// Lara Layer: gera um episódio antes do dia dele (guardado para o diário; vai ao Telegram para conferir a fala)
+rota('POST', '/api/lara/antecipar', async ({ body }) => {
+  try { return await videoDiario.anteciparLara(String((body && body.chave) || '')); } catch (e) { throw new ErroHttp(400, e.message); }
+});
 rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/ia/uso', ({ query }) => iaMod.resumoUso(new Date(Date.now() - (Number(query.dias) || 1) * 86400000).toISOString()));
@@ -1131,7 +1135,8 @@ rota('POST', '/api/envios/:id/regerar', async ({ params, body }) => {
   const historico = db.prepare('SELECT m.minha, m.texto FROM mensagens m JOIN conversas c ON c.id=m.conversa_id WHERE c.lead_id=? ORDER BY m.enviada_em').all(lead.id)
     .map((m) => ({ lado: m.minha ? 'nos' : 'lead', texto: m.texto }));
   if (!historico.length || historico[historico.length - 1].lado !== 'lead') throw new ErroHttp(400, 'A última mensagem registrada não é do lead: não há o que responder');
-  const r = await agente.gerarResposta(lead, historico);
+  // `atrasada`: conversa que ficou dias sem resposta; a réplica começa pedindo desculpa pela demora
+  const r = await agente.gerarResposta(body && body.atrasada ? { ...lead, __atrasada: true } : lead, historico);
   const ultimaLead = historico[historico.length - 1].texto || '';
   if (r.semResposta) {
     db.prepare("UPDATE envios SET status='CANCELADO', erro=NULL, motivo=? WHERE id=? AND status IN ('PENDENTE','APROVADO')")

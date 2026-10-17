@@ -18,7 +18,7 @@
   const ANDARES = [
     { id: 'cobertura', rotulo: 'Cobertura · estratégia', parede: '#1d2740', robos: ['rei', 'fio', 'dado', 'tele', 'gil'], esquerda: ['mapa', 'radio'], direita: ['servidor', 'funil'] },
     { id: 'estudio', rotulo: '2º andar · estúdio de conteúdo', parede: '#291f2e', robos: ['teo', 'tok', 'bia'], esquerda: ['camera', 'fundo'], direita: ['ring', 'metricas'] },
-    { id: 'escritorio', rotulo: '1º andar · relacionamento', parede: '#1c2133', robos: ['dento', 'duda', 'rui', 'luna', 'iris', 'mel', 'lia', 'nina', 'beto', 'ze'], esquerda: ['antena', 'luneta'], direita: ['caixa', 'lab', 'mural'] },
+    { id: 'escritorio', rotulo: '1º andar · relacionamento', parede: '#1c2133', robos: ['dento', 'duda', 'rui', 'jev', 'luna', 'iris', 'mel', 'lia', 'nina', 'beto', 'ze'], esquerda: ['antena', 'luneta'], direita: ['caixa', 'lab', 'mural'] },
     { id: 'terreo', rotulo: 'Térreo · recepção e copa', parede: '#23262f', robos: ['pipo', 'max'], esquerda: ['porta', 'caixas'], direita: ['placar', 'copa'] },
   ];
   const ANDAR_DA_AREA = { instagram: 'escritorio', bastidores: 'cobertura' };
@@ -31,20 +31,20 @@
   };
   // ponto de ação de quem está trabalhando (mesmo andar e mesma fileira; senão trabalha na mesa)
   const ALVO = {
-    dento: 'luneta', duda: 'antena', luna: 'antena', fox: 'antena', rui: 'caixa', mel: 'caixa', iris: 'lab',
+    dento: 'luneta', duda: 'antena', luna: 'antena', fox: 'antena', rui: 'caixa', jev: 'caixa', mel: 'caixa', iris: 'lab',
     lia: 'mural', nina: 'mural', beto: 'mural', ze: 'mural',
     teo: 'camera', tok: 'ring', bia: 'metricas',
     rei: 'funil', gil: 'funil', fio: 'mapa', dado: 'servidor', tele: 'radio',
     pipo: 'porta', max: 'elevador',
   };
-  const CARGA = { duda: 'envelope', luna: 'envelope', fox: 'envelope', mel: 'envelope', rui: 'envelope', pipo: 'caixa', max: 'pasta', rei: 'prancheta', gil: 'prancheta', dado: 'tablet', bia: 'tablet' };
+  const CARGA = { duda: 'envelope', luna: 'envelope', fox: 'envelope', mel: 'envelope', rui: 'envelope', pipo: 'caixa', max: 'pasta', rei: 'prancheta', gil: 'prancheta', dado: 'tablet', bia: 'tablet', jev: 'tablet' };
   const OCIOSOS = ['digita', 'olha', 'cafe', 'digita', 'olha', 'estica'];
 
   // Clique no robô → chip da linha do tempo onde caem as atividades dele (categorias de src/atividades.js).
   // RUI fica em Leads porque "monitorar" e os "@x respondeu" entram como lead; quem não tem chip vai para Tudo.
   const FILTRO = {
     duda: 'dm', luna: 'dm', iris: 'dm', fox: 'dm',
-    dento: 'lead', rui: 'lead', fio: 'lead', mel: 'lead',
+    dento: 'lead', rui: 'lead', jev: 'lead', fio: 'lead', mel: 'lead',
     nina: 'engajamento', lia: 'engajamento', beto: 'engajamento', ze: 'engajamento',
     teo: 'conteudo', tok: 'conteudo', bia: 'conteudo', pipo: 'conteudo',
   };
@@ -52,7 +52,7 @@
   // título do item da linha do tempo → robô que fez (pulo e balão quando algo novo chega)
   const ROBO_DO_TITULO = {
     DM: 'duda', Direct: 'rui', 'Prospecção': 'dento', 'Follow-up': 'fox', Retomada: 'luna', 'Acompanhamento do teste': 'iris',
-    'Segundo toque': 'beto', 'Robô de fontes': 'fio', 'Análise do funil': 'gil', Seguir: 'nina', Engajamento: 'lia', 'Comentário confirmado': 'lia',
+    'Segundo toque': 'beto', 'Robô de fontes': 'fio', 'Análise do funil': 'gil', Jev: 'jev', Seguir: 'nina', Engajamento: 'lia', 'Comentário confirmado': 'lia',
     'Comentários nos nossos posts': 'ze', 'Fábrica de Reels': 'teo', 'Vídeo diário': 'teo', 'TikTok Negócio': 'tok',
     TikTok: 'bia', 'Relatório': 'rei', Telegram: 'tele',
   };
@@ -66,7 +66,7 @@
     fio: ['testando hashtags', 'testou hashtags'], max: ['coletando os dados da conta', 'coletou os dados'], dado: ['lendo as métricas do app', 'leu as métricas'],
     pipo: ['publicando um post', 'publicou um post'], teo: ['gravando o vídeo do dia', 'terminou um vídeo'], tok: ['preparando um TikTok', 'preparou um TikTok'],
     bia: ['lendo as métricas do TikTok', 'leu as métricas'], rei: ['montando o relatório', 'fechou o relatório'], tele: ['avisando pelo Telegram', 'mandou um aviso'],
-    gil: ['analisando o funil', 'analisou o funil'], fox: ['fazendo follow-up', 'fez um follow-up'],
+    gil: ['analisando o funil', 'analisou o funil'], jev: ['entendendo uma resposta', 'entendeu uma resposta'], fox: ['fazendo follow-up', 'fez um follow-up'],
   };
   const frase = (id, i) => (FRASES[id] || ['trabalhando', 'terminou uma tarefa'])[i];
 

@@ -84,6 +84,22 @@ function conferir(texto, r) {
   return { ok: divergentes.length === 0, divergentes };
 }
 
+// 16/10/2026: sem conta da peça nada conferia os R$ da réplica, e o supervisor aprovou "7 peças ficam em torno de
+// R$ 50 a R$ 65" para quem disse R$ 6,50 a 7,90 por peça (@form.3dbr). Valor em reais só sai se já está escrito
+// na conversa (de qualquer lado), é o preço do sistema ou veio da conta feita aqui. Devolve os valores que não batem.
+function valoresNovos(texto, historico = [], r = null) {
+  const permitidos = [PRECO_SISTEMA];
+  for (const m of historico) for (const n of String((m && m.texto) || '').matchAll(/\d[\d.,]*/g)) { const v = numero(n[0]); if (v !== null) permitidos.push(v); }
+  if (r) for (const k of ['filamento', 'purga', 'energia', 'maquina', 'falha', 'real', 'venda', 'cobrado']) if (typeof r[k] === 'number') permitidos.push(r[k]);
+  if (r && typeof r.lucro === 'number') permitidos.push(Math.abs(r.lucro));
+  const novos = [];
+  for (const m of String(texto).matchAll(/R\$\s?(\d[\d.,]*)|(\d[\d.,]*)\s*reais\b/gi)) {
+    const v = numero(m[1] || m[2]);
+    if (v === null || !permitidos.some((p) => Math.abs(p - v) < 0.015)) novos.push(m[0].trim());
+  }
+  return novos;
+}
+
 // Bloco que vai no prompt da IA: números prontos, com ordem explícita de não recalcular nada.
 function blocoParaIA(r) {
   const est = r.estimados.length
@@ -107,4 +123,4 @@ function blocoCobrado(r) {
   return `\nO LEAD COBRA ${brl(r.cobrado)} pela peça: o lucro real é ${brl(r.lucro)} por peça (margem real de ${r.margem_real_pct}% sobre o custo real${r.margem_real_pct < r.entradas.margem_pct ? `, menor que os ${r.entradas.margem_pct}% de referência` : ''}).`;
 }
 
-module.exports = { PADROES, LIMITE_CALCULOS, calcular, brl, numero, conferir, blocoParaIA, temDadosMinimos, PRECO_SISTEMA };
+module.exports = { PADROES, LIMITE_CALCULOS, calcular, brl, numero, conferir, valoresNovos, blocoParaIA, temDadosMinimos, PRECO_SISTEMA };
