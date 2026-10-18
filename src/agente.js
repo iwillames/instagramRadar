@@ -50,7 +50,8 @@ const PADROES = {
   responder_comentarios: 0, responder_max_dia: 20, responder_cada_min: 20,
   // Vídeo diário: tema com mais visualizações, mesma pegada, 10–15 s, Instagram + TikTok (teste desde 17/09)
   // video_diario_lara 1: o vídeo diário alterna a Lara Layer (influenciadora da marca) com o BICO (16/10/2026)
-  video_diario_lara: 1,
+  // video_diario_so_lara 1: só a Lara, sem o BICO (17/10/2026, pedido do Isaac: os do BICO saíam escuros; testar as views só com ela)
+  video_diario_lara: 1, video_diario_so_lara: 1,
   video_diario: 0, video_diario_hora: '18:30', video_diario_publicar: '19:30', video_diario_modelo: 'kling3_0_10s',
   // Linha "Negócio de impressão 3D" para o TikTok: ter/qui 12:30 e sáb 11:00, com aprovação no Telegram (18/09/2026)
   tiktok_negocio: 0,
@@ -124,7 +125,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['video_diario_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'retomada', 'retomada_auto','aquecer', 'aquecer_horas', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
+const CHAVES_RASTREADAS = ['followup_dias', 'retomada_max_dia', 'retomada_dias_semana', 'video_diario_lara', 'video_diario_so_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'retomada', 'retomada_auto','aquecer', 'aquecer_horas', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {

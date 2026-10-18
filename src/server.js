@@ -29,6 +29,7 @@ const appMetricas = require('./app_metricas');
 const fontes = require('./fontes');
 const robos = require('./robos');
 const gil = require('./gil');
+const reuniao = require('./reuniao');
 const jevMod = require('./jev');
 const grafoMod = require('./grafo');
 const fabrica = require('./fabrica_reels');
@@ -37,6 +38,7 @@ const telegramAcoes = require('./telegram_acoes');
 const atividades = require('./atividades');
 const videoDiario = require('./video_diario');
 const carrossel = require('./carrossel');
+const carrosselSemanal = require('./carrossel_semanal');
 fabrica.semear();
 
 inicializar();
@@ -889,6 +891,10 @@ rota('POST', '/api/lara/antecipar', async ({ body }) => {
   try { return await videoDiario.anteciparLara(String((body && body.chave) || '')); } catch (e) { throw new ErroHttp(400, e.message); }
 });
 rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
+// Programação semanal de carrossel (src/carrossel_semanal.js): estado, prévia de todas as peças sem gravar e preparo já
+rota('GET', '/api/carrossel-semanal', () => carrosselSemanal.estado());
+rota('GET', '/api/carrossel-semanal/roteiros', () => carrosselSemanal.roteiros());
+rota('POST', '/api/carrossel-semanal/preparar', ({ body }) => carrosselSemanal.prepararAgora((body && body.serie) || 'custo'));
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/ia/uso', ({ query }) => iaMod.resumoUso(new Date(Date.now() - (Number(query.dias) || 1) * 86400000).toISOString()));
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
@@ -913,7 +919,7 @@ rota('GET', '/api/orcamento', async () => ({ ...(await orcamento.estado(hfMcp)),
 // Atividades ao vivo do gestor (linha do tempo unificada + situação instantânea)
 // Estado de cada robô para a sala do Ao vivo (src/robos.js); também vem junto em /api/atividades
 function estadoRobos(status) {
-  try { return robos.listar(status, { videoDiario: videoDiario.estado(), tiktokNegocio: tiktokNegocio.estado(), telegram: telegram.estado(), proximaColeta }); }
+  try { return robos.listar(status, { videoDiario: videoDiario.estado(), tiktokNegocio: tiktokNegocio.estado(), telegram: telegram.estado(), proximaColeta, reuniao: reuniao.estado() }); }
   catch (e) { console.error('[robos]', e.message); return []; }
 }
 // Jev (TypeSafe) em modo sombra: comparação com o que o Radar fez; backtest decide as últimas conversas guardadas
@@ -921,6 +927,21 @@ rota('GET', '/api/jev/sombra', ({ query }) => ({ disponivel: jevMod.disponivel()
 rota('POST', '/api/jev/backtest', async ({ body }) => jevMod.backtest({ limite: Math.min(80, Number(body && body.limite) || 40) }));
 // GIL: análise do funil da semana (gargalo + ação); também grava o último resultado para a sala dos robôs
 rota('GET', '/api/gil', () => gil.analisar());
+// Sala de reunião dos robôs (src/reuniao.js): conversa, ata, propostas para o Isaac aprovar e metas em acompanhamento
+rota('GET', '/api/reunioes', () => ({ reunioes: reuniao.listar(), andamento: reuniao.estado(), metas: reuniao.metas(), tarefas: reuniao.tarefas() }));
+rota('GET', '/api/reunioes/:id', ({ params }) => { const r = reuniao.obter(params.id); if (!r) throw new ErroHttp(404, 'Reunião não encontrada'); return { ...r, andamento: reuniao.estado() }; });
+rota('POST', '/api/reunioes/convocar', async ({ body }) => {
+  try { return await reuniao.convocar({ origem: 'painel', telegram: !(body && body.telegram === false) }); }
+  catch (e) { throw new ErroHttp(409, e.message); }
+});
+rota('POST', '/api/reunioes/propostas/:id/decidir', ({ params, body }) => {
+  try { return reuniao.decidir(params.id, body && body.decisao, 'painel'); }
+  catch (e) { throw new ErroHttp(400, e.message); }
+});
+rota('POST', '/api/reunioes/propostas/:id/concluir', ({ params }) => {
+  try { return reuniao.concluirTarefa(params.id); }
+  catch (e) { throw new ErroHttp(400, e.message); }
+});
 rota('GET', '/api/robos', () => ({ robos: estadoRobos(agente.status()), servidor: new Date().toISOString() }));
 rota('GET', '/api/atividades', ({ query }) => {
   const status = agente.status();
@@ -1476,10 +1497,12 @@ servidor.listen(config.porta, () => {
     });
     telegram.iniciar({ agente, coleta, relatorio, ia: iaMod });
     videoDiario.iniciar({ agente, coleta, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarReelNosDois, tiktokManual: telegramAcoes.tiktokManual });
+    carrosselSemanal.iniciar({ agente, telegram, obterPublicacao });
     tiktokNegocio.iniciar({ agente, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, aoVideoPronto: telegramAcoes.aoVideoPronto });
     tiktokMetricas.iniciar({ agente, telegram });
     relatorioSemanal.iniciar({ agente, telegram, hfMcp });
     gil.iniciar({ agente, telegram });   // GIL: onde o funil vaza (segunda 08:30 e /gargalo)
+    reuniao.iniciar({ agente, telegram });   // sala de reunião dos robôs (segunda 09:00, /reuniao e tela Reunião)
     // Gasto da API do Claude (medido por chamada em ia_uso): hoje e últimos 7 dias, por origem
     // Jev em modo sombra: onde concorda e onde diverge do Radar (para decidir se ele passa a decidir)
     telegram.registrarComando('jev', ({ chatId }) => {

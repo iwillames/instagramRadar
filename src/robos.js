@@ -126,11 +126,15 @@ function listar(status, extras = {}) {
     else if (erroRecente || d.erro) estado = 'erro';
     else if (f.area === 'instagram' && !naJanela) estado = 'fora_do_horario';
     else estado = 'esperando';
+    // Reunião acontecendo (src/reuniao.js): quem participa vai para a sala de reunião do Ao vivo; quem fala leva o balão
+    const re = extras.reuniao && (extras.reuniao.participantes || []).includes(f.id) ? extras.reuniao : null;
+    const falando = re && re.falando === f.id;
     return {
       id: f.id, nome: f.nome, cargo: f.cargo, area: f.area, cor: f.cor, icone: f.icone, estado,
-      fazendo: trabalhando ? (ocupadoPor === f.id && passo ? passo : 'trabalhando') : null,
+      fazendo: falando ? `na reunião: ${String(re.fala || '').slice(0, 140)}` : trabalhando ? (ocupadoPor === f.id && passo ? passo : 'trabalhando') : null,
       ultimo: ultimo ? { texto: String(ultimo.texto).slice(0, 160), quando: ultimo.criado_em, nivel: ultimo.nivel } : null,
       hoje: d.hoje || null, proximo: d.proximo || null,
+      reuniao: re ? (falando ? 'falando' : 'presente') : null,
     };
   });
 }

@@ -592,3 +592,23 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .tag.car-revisar { background: var(--amarelo-soft); color: var(--amarelo); }
 .tag.car-gerando { background: var(--azul-soft); color: var(--azul); }
 .tag.car-erro { background: var(--vermelho-soft); color: var(--vermelho); }
+
+/* ---------- Sala de reunião dos robôs (17/10/2026) ---------- */
+.reu-andamento { border-color: rgba(167,139,250,.45); background: linear-gradient(180deg, rgba(167,139,250,.10), transparent); margin-bottom: 16px; }
+.reu-conversa { display: flex; flex-direction: column; gap: 10px; max-height: 680px; overflow-y: auto; padding-right: 4px; }
+.reu-fala { border-left: 3px solid var(--cor, var(--border-soft)); background: var(--card-soft); border-radius: var(--radius-sm); padding: 10px 12px; }
+.reu-fala.erro { opacity: .6; }
+.reu-fala p { color: var(--text-soft); margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+.reu-quem b { color: var(--cor, var(--text)); letter-spacing: .02em; }
+.reu-ideia { margin-top: 6px; font-size: 12.5px; color: var(--text); }
+.reu-ata { color: var(--text-soft); white-space: pre-wrap; }
+.reu-sub { margin-top: 18px; }
+.reu-prop .reu-linha { margin-top: 5px; font-size: 13px; color: var(--text-soft); word-break: break-word; }
+.reu-prop code { background: var(--card-soft); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; font-size: 12px; }
+.tag.reu-st-PROPOSTA { background: var(--laranja-soft); color: var(--laranja); }
+.tag.reu-st-APLICADA, .tag.reu-st-APROVADA, .tag.reu-st-CONCLUIDA { background: var(--verde-soft); color: var(--verde); }
+.tag.reu-st-REPROVADA, .tag.reu-st-ERRO { background: var(--vermelho-soft); color: var(--vermelho); }
+.tag.reu-st-RECUSADA, .tag.reu-st-ARQUIVADA { background: var(--cinza-soft); color: var(--text-faint); }
+.reu-outras { margin-top: 10px; }
+.reu-outras summary { cursor: pointer; color: var(--text-faint); font-size: 12.5px; padding: 6px 2px; }
+.reu-outras .lista { margin-top: 8px; opacity: .85; }

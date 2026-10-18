@@ -72,9 +72,17 @@ async function executar({ forcar = false } = {}) {
   definirConfig(chaveTent, String(tentativas + 1));
   definirConfig('video_diario_ultima_tentativa', agora());
   try {
-    // Alternância (16/10/2026, o Isaac aprovou a Lara Layer): um dia a influenciadora da marca, no outro o BICO
-    const epLara = Number(cfg.video_diario_lara) === 1 && obterConfig('video_diario_ultimo_tipo') !== 'lara' ? lara.proximo() : null;
+    // Alternância (16/10/2026, o Isaac aprovou a Lara Layer): um dia a influenciadora da marca, no outro o BICO.
+    // Desde 17/10 (video_diario_so_lara = 1) é só ela: acabando a fila, o dia fica sem vídeo e o Isaac é avisado.
+    const soLara = Number(cfg.video_diario_lara) === 1 && Number(cfg.video_diario_so_lara) === 1;
+    const epLara = Number(cfg.video_diario_lara) === 1 && (soLara || obterConfig('video_diario_ultimo_tipo') !== 'lara') ? lara.proximo() : null;
     if (epLara) return await executarLara(epLara, cfg, hoje);
+    if (soLara) {
+      definirConfig('video_diario_ultimo', hoje);
+      log('aviso', 'Vídeo diário só com a Lara, mas a fila de episódios dela acabou: hoje fica sem vídeo.');
+      avisar('🎬 <b>Vídeo diário</b>: acabou a fila de episódios da Lara e hoje ficou sem vídeo. Me passe os próximos temas ou volte a alternar com o BICO (video_diario_so_lara = 0).');
+      return { pulado: 'fila da Lara acabou' };
+    }
     if (!d.ia.disponivel()) throw new Error('IA indisponível');
     if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
     const modelo = cfg.video_diario_modelo || 'kling3_0_10s';
@@ -191,10 +199,12 @@ Lara Layer: <b>${esc(ep.titulo)}</b> · ~${custo} créditos`);
   definirConfig(`video_diario_pub_${hoje}`, String(pub.id));
   lara.marcarUsado(ep.chave, { dia: hoje, video_id: videoId, pub_id: pub.id });
   log('info', `Lara Layer #${videoId} pronta e agendada (publicação #${pub.id}) para ${quando.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} no Instagram; TikTok em seguida`);
+  const restam = lara.fila().filter((e) => !e.usado).length;
   const previa = `🎬 <b>Vídeo diário pronto · Lara Layer</b> · ${esc(ep.titulo)}
 Sai às <b>${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> no Instagram e em seguida no TikTok.
+Fila da Lara: ${restam} episódio(s) depois deste${restam <= 2 ? ' ⚠️ hora de escrever os próximos' : ''}.
 
-${esc(String(ep.legenda).slice(0, 600))}`;
+${esc(String(ep.legenda).slice(0, 560))}`;
   try { await d.telegram.enviarMidia('video', video.video_url, previa.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar a publicação de hoje', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
   return { ok: true, lara: ep.chave, video: videoId, publicacao: pub.id, horario: quando.toISOString() };
 }
@@ -230,7 +240,8 @@ function estado() {
     publicacao_hoje: pubId ? d.obterPublicacao(pubId) : null,
     campeao: temaCampeao(),
     serie: { proximo: serie.proximo(), fila: serie.fila() },
-    lara: { ligada: Number(cfg.video_diario_lara) === 1, vez_dela: Number(cfg.video_diario_lara) === 1 && obterConfig('video_diario_ultimo_tipo') !== 'lara', proximo: lara.proximo(), fila: lara.fila() },
+    lara: { ligada: Number(cfg.video_diario_lara) === 1, so_ela: Number(cfg.video_diario_lara) === 1 && Number(cfg.video_diario_so_lara) === 1,
+      vez_dela: Number(cfg.video_diario_lara) === 1 && (Number(cfg.video_diario_so_lara) === 1 || obterConfig('video_diario_ultimo_tipo') !== 'lara'), proximo: lara.proximo(), fila: lara.fila() },
   };
 }
 
@@ -273,7 +284,9 @@ function registrarTelegram() {
   tg.registrarComando('video_diario_agora', async ({ chatId }) => {
     if (obterConfig('video_diario_ultimo') === hojeLocal()) return tg.enviar('O vídeo diário de hoje já foi feito. Veja /video_diario.', { chatId });
     const c = temaCampeao();
-    return tg.pedirConfirmacao(`🎬 Gerar agora o vídeo diário?\nTema campeão: <b>${esc(c ? (c.tema || String(c.legenda || '').split('\n')[0]) : '?')}</b>${c ? ` · ${c.visualizacoes} visualizações` : ''}\nVídeo de 10 s, publicado às ${esc(d.agente.obterCfg().video_diario_publicar)} no Instagram e depois no TikTok (se já passou do horário, sai em 5 min).`, async () => {
+    const l = estado().lara;
+    const tema = l.vez_dela && l.proximo ? `Lara Layer: <b>${esc(l.proximo.titulo)}</b>` : `Tema campeão: <b>${esc(c ? (c.tema || String(c.legenda || '').split('\n')[0]) : '?')}</b>${c ? ` · ${c.visualizacoes} visualizações` : ''}`;
+    return tg.pedirConfirmacao(`🎬 Gerar agora o vídeo diário?\n${tema}\nVídeo de 8 a 10 s, publicado às ${esc(d.agente.obterCfg().video_diario_publicar)} no Instagram e depois no TikTok (se já passou do horário, sai em 5 min).`, async () => {
       tg.enviar('▶️ Vídeo diário iniciado. Te mando a prévia quando ficar pronto.', { chatId });
       executar({ forcar: true }).then((r) => { if (r && r.erro) tg.enviar(`⚠️ Vídeo diário falhou: ${esc(r.erro)}`, { chatId }); });
     }, { chatId, rotulo: 'Gerar agora' });

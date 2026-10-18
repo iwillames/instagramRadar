@@ -54,6 +54,10 @@
         <button class="nav-item" data-tela="funil">
           <span class="ico">▽</span> Funil
         </button>
+        <button class="nav-item" data-tela="reuniao">
+          <span class="ico">🗣</span> Reunião
+          <span class="nav-badge quente" id="badge-reuniao" hidden>0</span>
+        </button>
         <button class="nav-item" data-tela="relatorio">
           <span class="ico">≣</span> Relatório
         </button>
@@ -470,6 +474,35 @@
         <div class="card"><h3>Etapas</h3><div id="funil-etapas" class="funil-etapas"></div><p class="muted" id="funil-nota"></p></div>
         <div class="card"><h3>Teste A/B de abertura</h3><div id="funil-ab"></div></div>
         <div class="card"><h3>Leads em conversa</h3><div id="funil-conversa" class="lista compacta"></div></div>
+      </section>
+
+      <section class="tela" id="tela-reuniao">
+        <header class="tela-header">
+          <div>
+            <h2>Sala de reunião</h2>
+            <p class="muted">Os robôs leem os números da semana, conversam e propõem metas. Nada muda sem o seu OK · toda segunda 09:00</p>
+          </div>
+          <div class="acoes">
+            <select id="reu-lista" class="select" aria-label="Reunião"></select>
+            <button class="btn btn-primario" id="reu-convocar">Convocar reunião</button>
+          </div>
+        </header>
+        <div class="card reu-andamento" id="reu-andamento" hidden></div>
+        <div class="card">
+          <div class="card-head"><h3>Propostas para você decidir</h3><span class="muted" id="reu-info"></span></div>
+          <div id="reu-propostas" class="lista"></div>
+        </div>
+        <div class="grid-2">
+          <div class="card"><h3>Conversa</h3><div id="reu-conversa" class="reu-conversa"></div></div>
+          <div class="card">
+            <h3>Ata do REI</h3>
+            <p id="reu-ata" class="reu-ata"></p>
+            <h3 class="reu-sub">Metas aprovadas em acompanhamento</h3>
+            <div id="reu-metas" class="lista compacta"></div>
+            <h3 class="reu-sub">Tarefas para o Claude Code</h3>
+            <div id="reu-tarefas" class="lista compacta"></div>
+          </div>
+        </div>
       </section>
 
       <section class="tela" id="tela-relatorio">

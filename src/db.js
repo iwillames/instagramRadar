@@ -432,6 +432,18 @@ function migrar() {
     id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, username TEXT, texto TEXT,
     preco TEXT, funcoes TEXT, falta TEXT, melhoria TEXT, sentimento TEXT, criado_em TEXT
   )`);
+  // Sala de reunião (17/10/2026, src/reuniao.js): a conversa dos robôs, a ata e as propostas que o Isaac aprova ou recusa.
+  // A pauta guarda os números lidos em código no dia; as metas aprovadas são conferidas de novo nas reuniões seguintes.
+  db.exec(`CREATE TABLE IF NOT EXISTS reunioes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, criado_em TEXT, origem TEXT, status TEXT,
+    pauta TEXT, falas TEXT, ata TEXT, custo_usd REAL, erro TEXT, concluida_em TEXT
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS reuniao_propostas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, reuniao_id INTEGER, ordem INTEGER, proponente TEXT,
+    titulo TEXT, porque TEXT, indicador TEXT, valor_atual REAL, alvo REAL, prazo_dias INTEGER, risco TEXT,
+    tipo TEXT, chave TEXT, valor TEXT, tarefa TEXT, supervisao TEXT, status TEXT,
+    decidido_em TEXT, decidido_por TEXT, valor_inicial TEXT, aplicado_em TEXT, resultado TEXT, criado_em TEXT
+  )`);
 }
 
 // O esquema é criado ao carregar o módulo (idempotente), para que qualquer

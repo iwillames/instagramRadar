@@ -74,7 +74,7 @@ function navegar(tela) {
 }
 $$('.nav-item').forEach((b) => b.addEventListener('click', () => navegar(b.dataset.tela)));
 async function carregarTela(tela) {
-  const fn = { visao: carregarVisao, monitoramento: carregarMonitoramento, leads: carregarLeads, agente: carregarAgente, publicacoes: carregarPublicacoes, videos: carregarVideos, conversas: carregarConversas, funil: carregarFunil, relatorio: carregarRelatorio, config: async () => { await carregarConfig(); await carregarHfMcp(); carregarTiktok(); } }[tela];
+  const fn = { visao: carregarVisao, monitoramento: carregarMonitoramento, leads: carregarLeads, agente: carregarAgente, publicacoes: carregarPublicacoes, videos: carregarVideos, conversas: carregarConversas, funil: carregarFunil, reuniao: () => carregarReuniao(), relatorio: carregarRelatorio, config: async () => { await carregarConfig(); await carregarHfMcp(); carregarTiktok(); } }[tela];
   if (fn) await fn().catch((e) => toast(e.message, 'erro'));
 }
 
@@ -1079,6 +1079,108 @@ async function carregarFunil() {
   document.getElementById('funil-conversa').innerHTML = d.funil.em_conversa.map((l) => `
     <div class="item compacto"><div class="corpo"><div class="titulo">@${esc(l.username)} ${badge(l.status)} ${l.recebeu_link ? '<span class="tag">recebeu o link</span>' : '<span class="tag">sem link ainda</span>'}</div>
       <div class="texto">${esc(l.ultima_resposta || '')}</div></div><a class="btn btn-mini" href="https://www.instagram.com/${esc(l.username)}/" target="_blank" rel="noopener">perfil ↗</a></div>`).join('') || '<div class="vazio">Nenhum lead em conversa ainda.</div>';
+}
+
+// ---------------------------------------------------------------
+// Sala de reunião dos robôs (17/10/2026): conversa, ata do REI, propostas para o Isaac aprovar e metas em acompanhamento
+// ---------------------------------------------------------------
+const reu = { atual: null, timer: 0 };
+const ROTULO_REU = { ANDAMENTO: 'acontecendo', CONCLUIDA: 'concluída', ERRO: 'com erro' };
+const ROTULO_PROP = { PROPOSTA: 'esperando você', APROVADA: 'aprovada', APLICADA: 'aprovada e aplicada', RECUSADA: 'recusada', REPROVADA: 'barrada pelo supervisor', ARQUIVADA: 'passou, o REI não escolheu', CONCLUIDA: 'tarefa feita', ERRO: 'erro ao aplicar' };
+const corReu = (c) => (/^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#94a3b8');
+
+async function carregarReuniao(id = null) {
+  clearTimeout(reu.timer);
+  const sel = $('#reu-lista');
+  if (!sel.dataset.ligado) {
+    sel.dataset.ligado = '1';
+    sel.addEventListener('change', () => { reu.atual = Number(sel.value) || null; carregarReuniao(reu.atual); });
+    $('#reu-convocar').addEventListener('click', convocarReuniao);
+    $('#reu-propostas').addEventListener('click', decidirProposta);
+  }
+  const lista = await api('/api/reunioes');
+  const pendentes = lista.reunioes.reduce((s, r) => s + ((r.propostas.find((p) => p.status === 'PROPOSTA') || {}).n || 0), 0);
+  const bd = $('#badge-reuniao'); bd.hidden = !pendentes; bd.textContent = pendentes;
+  sel.innerHTML = lista.reunioes.map((r) => `<option value="${r.id}">#${r.id} · ${dataHoraBr(r.criado_em)} · ${esc(ROTULO_REU[r.status] || r.status)}</option>`).join('') || '<option value="">nenhuma reunião ainda</option>';
+  const andamento = lista.andamento;
+  $('#reu-convocar').disabled = Boolean(andamento);
+  const alvo = id || reu.atual || (andamento && andamento.reuniao_id) || (lista.reunioes[0] && lista.reunioes[0].id);
+  if (alvo) { reu.atual = alvo; sel.value = String(alvo); desenharReuniao(await api(`/api/reunioes/${alvo}`)); }
+  else desenharReuniao(null);
+  const box = $('#reu-andamento');
+  box.hidden = !andamento;
+  if (andamento) box.innerHTML = `<b>Reunião #${andamento.reuniao_id} acontecendo</b> · ${esc(andamento.etapa)} · <span class="muted">${esc(String(andamento.falando || '').toUpperCase())}: ${esc(corta(andamento.fala, 160))}</span>`;
+  $('#reu-metas').innerHTML = lista.metas.map((m) => `
+    <div class="item compacto"><div class="corpo"><div class="titulo">#${m.id} ${esc(m.titulo)}</div>
+      <div class="texto">${esc(m.indicador_nome)}: começou em <b>${m.valor_inicial ?? '–'}</b>, agora <b>${m.valor_agora ?? '–'}</b>, meta <b>${m.alvo}</b> · ${esc(m.situacao)}</div></div></div>`).join('') || '<div class="vazio">Nenhuma meta aprovada ainda.</div>';
+  $('#reu-tarefas').innerHTML = lista.tarefas.map((t) => `
+    <div class="item compacto"><div class="corpo"><div class="titulo">#${t.id} ${esc(t.titulo)} <span class="tag">${esc(ROTULO_PROP[t.status] || t.status)}</span></div>
+      <div class="texto">${esc(t.tarefa)}</div></div></div>`).join('') || '<div class="vazio">Nenhuma tarefa aprovada. As tarefas aprovadas também ficam em relatorios/tarefas-da-reuniao.md.</div>';
+  // enquanto os robôs conversam, a tela acompanha
+  if (andamento && estado.tela === 'reuniao') reu.timer = setTimeout(() => carregarReuniao(reu.atual), 4000);
+}
+
+function desenharReuniao(r) {
+  if (!r) {
+    $('#reu-info').textContent = '';
+    $('#reu-propostas').innerHTML = '<div class="vazio">Nenhuma reunião ainda. Convoque a primeira: os robôs leem os números da semana e trazem até 3 propostas.</div>';
+    $('#reu-conversa').innerHTML = ''; $('#reu-ata').textContent = '';
+    return;
+  }
+  $('#reu-info').textContent = `Reunião #${r.id} · ${dataHoraBr(r.criado_em)} · ${r.origem}${r.custo_usd != null ? ` · US$ ${Number(r.custo_usd).toFixed(3)}` : ''}`;
+  $('#reu-conversa').innerHTML = (r.falas || []).map((f) => `
+    <div class="reu-fala${f.erro ? ' erro' : ''}" style="--cor:${corReu(f.cor)}">
+      <div class="reu-quem"><b>${esc(f.nome)}</b> <span class="muted">${esc(f.cargo || '')}</span></div>
+      <p>${esc(f.texto)}</p>
+      ${f.proposta ? `<div class="reu-ideia">💡 ${esc(f.proposta.titulo)}</div>` : ''}
+      ${f.numeros_fora_da_pauta ? `<span class="tag">número fora da pauta: ${esc(f.numeros_fora_da_pauta.join(', '))}</span>` : ''}
+    </div>`).join('') || (r.status === 'ANDAMENTO' ? '<div class="vazio">Os robôs estão lendo a pauta…</div>' : '<div class="vazio">Sem falas.</div>');
+  $('#reu-ata').textContent = r.status === 'ERRO' ? `A reunião não terminou: ${r.erro || 'erro'}` : (r.ata || (r.status === 'ANDAMENTO' ? 'O REI fecha a ata no fim da conversa.' : ''));
+  const props = r.propostas || [];
+  const cartao = (p) => {
+    const mudanca = p.tipo === 'config'
+      ? `<div class="reu-linha">⚙️ <b>Ao aprovar, muda sozinho:</b> <code>${esc(p.chave)}</code> ${esc(p.config_atual ?? '–')} → <b>${esc(p.valor)}</b></div>`
+      : `<div class="reu-linha">📝 <b>Vira tarefa para o Claude Code:</b> ${esc(p.tarefa)}</div>`;
+    const botoes = p.status === 'PROPOSTA'
+      ? `<div class="acoes"><button class="btn btn-primario btn-mini" data-decidir="aprovar" data-id="${p.id}">${p.tipo === 'config' ? 'Aprovar e aplicar' : 'Aprovar'}</button><button class="btn btn-mini" data-decidir="recusar" data-id="${p.id}">Recusar</button></div>` : '';
+    return `<div class="item reu-prop ${p.status === 'PROPOSTA' ? 'pendente' : ''}"><div class="corpo">
+      <div class="titulo">#${p.id} ${esc(p.titulo)} <span class="tag">de ${esc(p.proponente)}</span> <span class="tag reu-st-${esc(p.status)}">${esc(ROTULO_PROP[p.status] || p.status)}</span></div>
+      <div class="reu-linha"><b>Por quê:</b> ${esc(p.porque)}</div>
+      <div class="reu-linha">🎯 <b>Meta:</b> ${esc(p.indicador_nome)} de <b>${p.valor_atual ?? '–'}</b> para <b>${p.alvo}</b> em ${p.prazo_dias} dias</div>
+      ${mudanca}
+      <div class="reu-linha muted">⚠️ Risco: ${esc(p.risco || '–')} · Supervisor: ${esc(p.supervisao || '–')}</div>
+      ${p.resultado ? `<div class="reu-linha">Resultado: ${esc(p.resultado)}</div>` : ''}
+      ${botoes}</div></div>`;
+  };
+  // as que o supervisor barrou ou o REI não escolheu ficam recolhidas: o que importa é o que espera decisão
+  const fora = props.filter((p) => ['REPROVADA', 'ARQUIVADA'].includes(p.status));
+  const principais = props.filter((p) => !fora.includes(p));
+  $('#reu-propostas').innerHTML = (principais.map(cartao).join('') || `<div class="vazio">${r.status === 'ANDAMENTO' ? 'As propostas aparecem quando o REI fechar a ata.' : 'Nenhuma proposta passou pelo supervisor nesta reunião.'}</div>`)
+    + (fora.length ? `<details class="reu-outras"><summary>Outras ideias da reunião (${fora.length}): barradas pelo supervisor ou não escolhidas pelo REI</summary><div class="lista">${fora.map(cartao).join('')}</div></details>` : '');
+}
+
+async function convocarReuniao() {
+  const b = $('#reu-convocar'); b.disabled = true;
+  try { const r = await api('/api/reunioes/convocar', { metodo: 'POST', body: {} }); reu.atual = r.id; toast(`Reunião #${r.id} convocada: os robôs estão conversando`, 'ok'); }
+  catch (e) { toast(e.message, 'erro'); }
+  await carregarReuniao(reu.atual);
+}
+
+// Dois toques para decidir: o primeiro arma o botão por 4 s (aprovar configuração muda o agente na hora)
+async function decidirProposta(ev) {
+  const b = ev.target.closest('[data-decidir]');
+  if (!b) return;
+  if (!b.dataset.armado) {
+    b.dataset.armado = '1'; b.dataset.texto = b.textContent; b.textContent = 'Confirmar?';
+    setTimeout(() => { if (b.isConnected) { delete b.dataset.armado; b.textContent = b.dataset.texto; } }, 4000);
+    return;
+  }
+  b.disabled = true;
+  try {
+    const p = await api(`/api/reunioes/propostas/${b.dataset.id}/decidir`, { metodo: 'POST', body: { decisao: b.dataset.decidir } });
+    toast(p.status === 'APLICADA' ? `Aprovada e aplicada: ${p.chave} = ${p.valor}` : p.status === 'APROVADA' ? 'Aprovada: virou tarefa para o Claude Code' : p.status === 'RECUSADA' ? 'Proposta recusada' : `Proposta #${p.id}: ${p.resultado || p.status}`, p.status === 'ERRO' ? 'erro' : 'ok');
+  } catch (e) { toast(e.message, 'erro'); }
+  await carregarReuniao(reu.atual);
 }
 
 async function carregarAgente() {

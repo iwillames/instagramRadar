@@ -20,6 +20,7 @@ const CICLOS = {
   segundo_toque: { cat: 'engajamento', icone: '👋', titulo: 'Segundo toque' },
   fontes: { cat: 'lead', icone: '🧭', titulo: 'Robô de fontes' },
   gil: { cat: 'comando', icone: '🔬', titulo: 'Análise do funil' },
+  reuniao: { cat: 'comando', icone: '🗣', titulo: 'Reunião' },
   jev: { cat: 'lead', icone: '🧠', titulo: 'Jev' },
   seguir: { cat: 'engajamento', icone: '➕', titulo: 'Seguir' },
   engajar: { cat: 'engajamento', icone: '❤️', titulo: 'Engajamento' },

@@ -16,7 +16,7 @@
   // ---------- mapa do prédio (de cima para baixo) ----------
   // Robô fora do mapa (a lista é dinâmica) ganha mesa no andar da área dele.
   const ANDARES = [
-    { id: 'cobertura', rotulo: 'Cobertura · estratégia', parede: '#1d2740', robos: ['rei', 'fio', 'dado', 'tele', 'gil'], esquerda: ['mapa', 'radio'], direita: ['servidor', 'funil'] },
+    { id: 'cobertura', rotulo: 'Cobertura · estratégia e reunião', parede: '#1d2740', robos: ['rei', 'fio', 'dado', 'tele', 'gil'], esquerda: ['mapa', 'radio'], direita: ['servidor', 'funil', 'reuniao'] },
     { id: 'estudio', rotulo: '2º andar · estúdio de conteúdo', parede: '#291f2e', robos: ['teo', 'tok', 'bia'], esquerda: ['camera', 'fundo'], direita: ['ring', 'metricas'] },
     { id: 'escritorio', rotulo: '1º andar · relacionamento', parede: '#1c2133', robos: ['dento', 'duda', 'rui', 'jev', 'luna', 'iris', 'mel', 'lia', 'nina', 'beto', 'ze'], esquerda: ['antena', 'luneta'], direita: ['caixa', 'lab', 'mural'] },
     { id: 'terreo', rotulo: 'Térreo · recepção e copa', parede: '#23262f', robos: ['pipo', 'max'], esquerda: ['porta', 'caixas'], direita: ['placar', 'copa'] },
@@ -27,7 +27,7 @@
     mapa: { w: 26, dx: 13, dir: 1 }, radio: { w: 22, dx: 19, dir: -1 }, servidor: { w: 22, dx: 4, dir: 1 }, funil: { w: 28, dx: 14, dir: 1 },
     camera: { w: 26, dx: 5, dir: 1 }, fundo: { w: 30 }, ring: { w: 24, dx: 12, dir: 1 }, metricas: { w: 26, dx: 13, dir: 1 },
     antena: { w: 26, dx: 11, dir: 1 }, luneta: { w: 20, dx: 17, dir: -1 }, caixa: { w: 20, dx: 10, dir: 1 }, lab: { w: 20, dx: 16, dir: -1 }, mural: { w: 26, dx: 13, dir: 1 },
-    porta: { w: 22, dx: 16, dir: -1 }, caixas: { w: 18 }, placar: { w: 50 }, copa: { w: 70 },
+    porta: { w: 22, dx: 16, dir: -1 }, caixas: { w: 18 }, placar: { w: 50 }, copa: { w: 70 }, reuniao: { w: 83 },
   };
   // ponto de ação de quem está trabalhando (mesmo andar e mesma fileira; senão trabalha na mesa)
   const ALVO = {
@@ -124,14 +124,16 @@
     const IW = xi1 - xi0, CEU = 40, LAJE = 4, CAB = 9, LINHA = 50, RUA = 14, MESA_MIN = 32, MESA_MAX = 44;
     const presentes = new Set(st.robos.map((r) => r.id));
     const conhecidos = new Set(ANDARES.flatMap((a) => a.robos));
-    const pausados = st.robos.filter((r) => r.estado === 'pausado').map((r) => r.id);
-    const lay = { W, M, POCO, x0, x1, xi0, xi1, xs0, xs1, IW, CEU, LAJE, andares: [], mesas: new Map(), alvos: new Map(), copa: new Map(), paradas: [], placar: null, relogio: null };
+    const pausados = st.robos.filter((r) => r.estado === 'pausado' && !r.reuniao).map((r) => r.id);
+    // sala de reunião (17/10/2026): quem está na reunião senta na mesa da cobertura enquanto ela acontece
+    const naReuniao = st.robos.filter((r) => r.reuniao).map((r) => r.id);
+    const lay = { W, M, POCO, x0, x1, xi0, xi1, xs0, xs1, IW, CEU, LAJE, andares: [], mesas: new Map(), alvos: new Map(), copa: new Map(), reuniao: new Map(), paradas: [], placar: null, relogio: null };
     let y = CEU;
     for (const a of ANDARES) {
       const ids = [...a.robos.filter((id) => presentes.has(id)),
         ...st.robos.filter((r) => !conhecidos.has(r.id) && (ANDAR_DA_AREA[r.area] || 'cobertura') === a.id).map((r) => r.id)];
       const itens = [...a.esquerda.map((p) => ({ p })), ...ids.map((id) => ({ id })), ...a.direita.map((p) => ({ p }))]
-        .map((i) => ({ ...i, w: i.id ? MESA_MIN : i.p === 'copa' ? 40 + Math.max(2, pausados.length) * 15 : PROPS[i.p].w }));
+        .map((i) => ({ ...i, w: i.id ? MESA_MIN : i.p === 'copa' ? 40 + Math.max(2, pausados.length) * 15 : i.p === 'reuniao' ? 44 + Math.max(3, naReuniao.length) * 20 : PROPS[i.p].w }));
       const linhas = [];
       let atual = [], usado = 0;
       for (const it of itens) {
@@ -155,6 +157,7 @@
             const pr = PROPS[i.p];
             if (pr.dx != null) lay.alvos.set(`${a.id}:${i.p}`, { x: Math.round(x + pr.dx), dir: pr.dir || 1, key });
             if (i.p === 'copa') pausados.forEach((id, k) => lay.copa.set(id, { x: Math.round(x + 22 + k * 15), chao: chao - 3, key }));
+            if (i.p === 'reuniao') naReuniao.forEach((id, k) => lay.reuniao.set(id, { x: Math.round(x + 20 + k * 20), chao: chao - 3, key, dir: k < naReuniao.length / 2 ? 1 : -1 }));
             if (i.p === 'placar') lay.placar = { x: x + 3, y: chao - 44, w: i.w - 6, h: 24 };
             if (i.p === 'caixas') lay.relogio = { x: x + i.w / 2, y: chao - 38 };
           }
@@ -198,7 +201,7 @@
     desenharTudo();
   }
   function relayoutSePreciso() {
-    const ass = `${sala.clientWidth}|${st.telaCheia}|${st.robos.map((r) => r.id).join(',')}|${st.robos.filter((r) => r.estado === 'pausado').map((r) => r.id).join(',')}`;
+    const ass = `${sala.clientWidth}|${st.telaCheia}|${st.robos.map((r) => r.id).join(',')}|${st.robos.filter((r) => r.estado === 'pausado').map((r) => r.id).join(',')}|${st.robos.filter((r) => r.reuniao).map((r) => r.id).join(',')}`;
     if (ass !== st.assinatura) { st.assinatura = ass; aplicarLayout(); }
   }
 
@@ -246,6 +249,8 @@
   function balaoDe(r, s) {
     const ap = st.apresentacao;
     if (s.fx.balao && Date.now() < s.fx.balao.ate) return s.fx.balao;
+    if (r.reuniao === 'falando') return { tipo: 'trabalho', texto: ap ? 'falando na reunião' : String(r.fazendo || 'na reunião').replace(/^na reunião: /, '🗣 ') };
+    if (r.reuniao === 'presente' && estadoDe(s, r) !== 'erro') return null; // na mesa de reunião só quem fala tem balão
     if (estadoDe(s, r) === 'erro') return { tipo: 'erro', texto: ap ? '⚠️ algo falhou; vai tentar de novo' : `⚠️ ${r.ultimo && r.ultimo.nivel === 'erro' ? r.ultimo.texto : `com erro · ${r.hoje || 'veja a linha do tempo'}`}` };
     if (r.estado === 'trabalhando') return { tipo: 'trabalho', texto: ap ? frase(r.id, 0) : (r.fazendo && r.fazendo !== 'trabalhando' ? r.fazendo : frase(r.id, 0)) };
     return null;
@@ -288,14 +293,16 @@
     const mesa = L.mesas.get(r.id);
     if (!mesa) return;
     const est = estadoDe(s, r), agora = Date.now(), anima = !reduzir.matches;
-    const naCopa = est === 'pausado' ? L.copa.get(r.id) : null;
-    const casa = naCopa || { x: mesa.x - 4, chao: mesa.chao, key: mesa.key };
-    // pausado vai dormir na copa e quem acorda volta à mesa: troca de andar sem caminhada
-    if (s.key !== casa.key || s.naCopa !== Boolean(naCopa) || s.x == null) {
-      Object.assign(s, { x: casa.x, key: casa.key, naCopa: Boolean(naCopa), fase: 'casa', ciclo: false, carga: null, alvoAtivo: null });
+    const naReu = r.reuniao ? L.reuniao.get(r.id) : null;
+    const naCopa = !naReu && est === 'pausado' ? L.copa.get(r.id) : null;
+    const casa = naReu || naCopa || { x: mesa.x - 4, chao: mesa.chao, key: mesa.key };
+    // pausado vai dormir na copa, quem vai à reunião senta na mesa dela e quem volta vai à própria mesa: sem caminhada
+    if (s.key !== casa.key || s.naCopa !== Boolean(naCopa) || s.naReuniao !== Boolean(naReu) || s.x == null) {
+      Object.assign(s, { x: casa.x, key: casa.key, naCopa: Boolean(naCopa), naReuniao: Boolean(naReu), fase: 'casa', ciclo: false, carga: null, alvoAtivo: null });
     }
     s.y = casa.chao;
     if (naCopa) { s.emCasa = true; s.pose = 'dorme'; return; }
+    if (naReu) { s.emCasa = true; s.x = casa.x; s.dir = naReu.dir; s.pose = r.reuniao === 'falando' ? 'acao' : 'olha'; return; }
     const nomeAlvo = ALVO[r.id];
     const alvo = nomeAlvo && L.alvos.get(nomeAlvo === 'elevador' ? 'terreo:elevador' : `${mesa.andar}:${nomeAlvo}`);
     if (est === 'trabalhando' && anima && alvo && alvo.key === casa.key) {
@@ -455,7 +462,7 @@
     px(xi0, a.topo + LAJE, IW, a.base - a.topo - LAJE, a.parede);
     for (const ln of a.linhas) {
       // janelas só onde a parede está livre (quadros e telas ficam na frente)
-      const ocupado = ln.itens.filter((i) => i.p && ['mapa', 'funil', 'metricas', 'mural', 'caixa', 'placar', 'antena', 'fundo'].includes(i.p)).map((i) => [i.x - 4, i.x + i.w + 4]);
+      const ocupado = ln.itens.filter((i) => i.p && ['mapa', 'funil', 'metricas', 'mural', 'caixa', 'placar', 'antena', 'fundo', 'reuniao'].includes(i.p)).map((i) => [i.x - 4, i.x + i.w + 4]);
       for (let x = xi0 + 10; x + 22 < xi0 + IW; x += 58) if (!ocupado.some(([e, d]) => x + 22 > e && x < d)) janela(x, ln.chao - 44, 22, 14, per, t);
       px(xi0, ln.chao - 2, IW, 2, '#5a3d24'); px(xi0, ln.chao - 2, IW, 1, '#7a5534');
     }
@@ -585,13 +592,27 @@
         for (const [dx, dy] of [[1, -5], [3, -10], [5, -6], [2, -13], [6, -11]]) px(x + w - 9 + dx, c - 6 + dy, 3, 5, '#3f8f3a');
         break;
       }
+      case 'reuniao': { // quadro com as metas na parede + mesa comprida; quem está na reunião senta atrás dela
+        const sentados = st.robos.filter((r) => { const s = st.sim.get(r.id); return s && s.naReuniao; });
+        const qx = x + 4, qw = Math.min(30, w - 8);
+        px(qx, c - 47, qw, 18, '#9ca3af'); px(qx + 1, c - 46, qw - 2, 16, '#f8fafc');
+        [16, 11, 6].forEach((lw, k) => px(qx + Math.round(qw / 2 - lw / 2), c - 44 + k * 4, lw, 2, ['#fb923c', '#f59e0b', '#ea580c'][k]));
+        if (sentados.length && pisca(2)) px(qx + qw - 5, c - 45, 3, 3, '#4ade80');
+        const mx = x + 6, mw = w - 12;
+        if (!sentados.length) for (let k = 0; k < 3; k++) { px(mx + 8 + k * 16, c - 19, 9, 8, '#374151'); px(mx + 8 + k * 16, c - 19, 9, 1, '#4b5363'); }
+        for (const r of sentados) desenharRobo(r, st.sim.get(r.id), t);
+        px(mx, c - 12, mw, 3, '#7a5534'); px(mx, c - 12, mw, 1, '#9a6f45');
+        px(mx + 2, c - 9, 2, 9, '#5a3d24'); px(mx + mw - 4, c - 9, 2, 9, '#5a3d24');
+        for (let k = 0; k < Math.max(3, sentados.length); k++) px(mx + 12 + k * 20, c - 13, 4, 1, k % 2 ? '#e5e7eb' : '#fb923c');
+        break;
+      }
       default: break;
     }
   }
 
   function mesa(m, r, s, est, t) {
     const x = m.x, c = m.chao, an = !reduzir.matches, cor = corValida(r.cor), pisca = (f) => !an || Math.floor(t * f) % 2;
-    const ocupada = s && s.emCasa && !s.naCopa;
+    const ocupada = s && s.emCasa && !s.naCopa && !s.naReuniao;
     if (!ocupada) { px(x - 10, c - 19, 9, 8, '#374151'); px(x - 10, c - 19, 9, 1, '#4b5363'); } // cadeira vazia
     px(x - 13, c - 11, 26, 2, '#7a5534'); px(x - 13, c - 11, 26, 1, '#9a6f45');
     px(x - 12, c - 9, 24, 9, '#5a3d24'); px(x - 12, c - 9, 24, 1, '#4a321d'); px(x - 12, c - 2, 24, 1, cor);
@@ -702,7 +723,7 @@
           const r = st.porId.get(i.id), s = st.sim.get(i.id), m = L.mesas.get(i.id);
           if (!r || !s || !m) continue;
           const est = estadoDe(s, r);
-          if (s.emCasa && !s.naCopa) desenharRobo(r, s, t); else if (!s.naCopa) andando.push([r, s]);
+          if (s.emCasa && !s.naCopa && !s.naReuniao) desenharRobo(r, s, t); else if (!s.naCopa && !s.naReuniao) andando.push([r, s]);
           mesa(m, r, s, est, t);
         }
       }
