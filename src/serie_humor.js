@@ -104,7 +104,7 @@ function placar({ dias = 30 } = {}) {
     linhas = db.prepare(`SELECT p.id pub_id, p.publicado_em, p.permalink, p.tiktok_views, v.tema, v.modelo,
         m.alcance, m.visualizacoes, m.curtidas, m.comentarios, m.salvos, m.compartilhamentos
       FROM publicacoes p JOIN midias m ON m.id = p.media_id LEFT JOIN videos v ON v.publicacao_id = p.id
-      WHERE p.tipo = 'REELS' AND p.status = 'PUBLICADO' AND p.publicado_em >= ? ORDER BY p.publicado_em DESC`).all(desde);
+      WHERE p.tipo = 'REELS' AND p.status = 'PUBLICADO' AND p.teste IS NULL AND p.publicado_em >= ? ORDER BY p.publicado_em DESC`).all(desde);
   } catch { linhas = []; }
   // conta como "receita BICO" os episódios da fila e os vídeos de personagem anteriores a ela
   const ehSerie = (l) => idsSerie.has(l.pub_id) || /personagens com fala|^Diário · /i.test(l.tema || '');

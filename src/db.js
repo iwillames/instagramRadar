@@ -390,6 +390,24 @@ function migrar() {
   for (const [col, tipo] of [['tiktok_video_id', 'TEXT'], ['tiktok_views', 'INTEGER'], ['tiktok_views_em', 'TEXT']]) {
     if (!pub.includes(col)) db.exec(`ALTER TABLE publicacoes ADD COLUMN ${col} ${tipo}`);
   }
+  // Reel de teste (18/10/2026, src/reels_teste.js): graduation_strategy do trial_params; NULL = Reel normal
+  if (!pub.includes('teste')) db.exec('ALTER TABLE publicacoes ADD COLUMN teste TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS reels_teste (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    dia            TEXT NOT NULL,               -- AAAA-MM-DD (hora local) em que sai
+    chave          TEXT NOT NULL,               -- episódio da Lara (src/lara.js)
+    origem_pub_id  INTEGER,                     -- o Reel normal do mesmo episódio (controle)
+    variante       INTEGER NOT NULL,            -- índice do gancho em GANCHOS[chave]
+    gancho         TEXT NOT NULL,
+    horario        TEXT NOT NULL,               -- ISO do agendamento
+    publicacao_id  INTEGER,
+    video_url      TEXT,
+    status         TEXT NOT NULL DEFAULT 'AGENDADO', -- AGENDADO | PUBLICADO | CANCELADO | ERRO
+    visualizacoes  INTEGER, alcance INTEGER, salvos INTEGER, compartilhamentos INTEGER, interacoes INTEGER,
+    medido_em      TEXT,
+    erro           TEXT,
+    criado_em      TEXT NOT NULL
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS tiktok_metricas (
     video_id TEXT PRIMARY KEY, url TEXT, descricao TEXT, visualizacoes INTEGER, fixado INTEGER DEFAULT 0,
     publicacao_id INTEGER, primeira_coleta TEXT, coletado_em TEXT

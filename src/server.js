@@ -39,6 +39,7 @@ const atividades = require('./atividades');
 const videoDiario = require('./video_diario');
 const carrossel = require('./carrossel');
 const carrosselSemanal = require('./carrossel_semanal');
+const reelsTeste = require('./reels_teste');
 fabrica.semear();
 
 inicializar();
@@ -445,7 +446,7 @@ rota('POST', '/api/demo/limpar', () => { demo.limpar(); return { ok: true }; });
 // API - publicações (agendar, testar container, publicar)
 // ---------------------------------------------------------------
 const obterPublicacao = (id) => db.prepare('SELECT * FROM publicacoes WHERE id=?').get(Number(id));
-const dadosContainer = (p) => ({ tipo: p.tipo, imagemUrl: p.imagem_url, videoUrl: p.video_url, legenda: p.legenda });
+const dadosContainer = (p) => ({ tipo: p.tipo, imagemUrl: p.imagem_url, videoUrl: p.video_url, legenda: p.legenda, teste: p.teste || null });
 // Carrossel: lista de URLs (array, JSON ou texto separado por espaço/linha/vírgula), na ordem das lâminas
 function listaImagens(v) {
   if (Array.isArray(v)) return v.map((u) => String(u).trim()).filter(Boolean);
@@ -895,6 +896,11 @@ rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar
 rota('GET', '/api/carrossel-semanal', () => carrosselSemanal.estado());
 rota('GET', '/api/carrossel-semanal/roteiros', () => carrosselSemanal.roteiros());
 rota('POST', '/api/carrossel-semanal/preparar', ({ body }) => carrosselSemanal.prepararAgora((body && body.serie) || 'custo'));
+// Reels de teste com a Lara (src/reels_teste.js): estado + resultado; preparo (simular: só desenha as versões, sem subir nem agendar)
+rota('GET', '/api/reels-teste', () => reelsTeste.estado());
+rota('POST', '/api/reels-teste/preparar', ({ body }) => reelsTeste.preparar({ simular: Boolean(body && body.simular), chave: (body && body.chave) || null }));
+rota('POST', '/api/reels-teste/medir', () => reelsTeste.medir({ forcar: true }));
+rota('POST', '/api/reels-teste/ligar', ({ body }) => reelsTeste.ligar({ inicio: (body && body.inicio) || null, dias: (body && Number(body.dias)) || null }));
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/ia/uso', ({ query }) => iaMod.resumoUso(new Date(Date.now() - (Number(query.dias) || 1) * 86400000).toISOString()));
 rota('GET', '/api/tiktok-metricas', () => tiktokMetricas.resumo());
@@ -1498,6 +1504,7 @@ servidor.listen(config.porta, () => {
     telegram.iniciar({ agente, coleta, relatorio, ia: iaMod });
     videoDiario.iniciar({ agente, coleta, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, obterPublicacao, publicarReelNosDois, tiktokManual: telegramAcoes.tiktokManual });
     carrosselSemanal.iniciar({ agente, telegram, obterPublicacao });
+    reelsTeste.iniciar({ agente, telegram, hfMcp });   // Reels de teste da Lara (versões de abertura, só para quem não segue)
     tiktokNegocio.iniciar({ agente, fabrica, hfMcp, ia: iaMod, telegram, criarVideo: criarVideoRegistro, obterVideo, aoVideoPronto: telegramAcoes.aoVideoPronto });
     tiktokMetricas.iniciar({ agente, telegram });
     relatorioSemanal.iniciar({ agente, telegram, hfMcp });

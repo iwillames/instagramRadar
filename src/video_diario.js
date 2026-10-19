@@ -32,7 +32,7 @@ function temaCampeao() {
       v.id AS video_id, v.tema, v.prompt_imagem, v.prompt_video,
       (SELECT dor_chave FROM reels_catalogo rc WHERE rc.publicacao_id = p.id OR rc.video_id = v.id OR rc.permalink = p.permalink LIMIT 1) AS dor_chave
     FROM publicacoes p JOIN midias m ON m.id = p.media_id LEFT JOIN videos v ON v.publicacao_id = p.id
-    WHERE p.tipo = 'REELS' AND p.status = 'PUBLICADO' AND p.publicado_em >= ? AND p.publicado_em <= ? AND m.visualizacoes IS NOT NULL
+    WHERE p.tipo = 'REELS' AND p.status = 'PUBLICADO' AND p.teste IS NULL AND p.publicado_em >= ? AND p.publicado_em <= ? AND m.visualizacoes IS NOT NULL
     ORDER BY (COALESCE(m.visualizacoes, 0) + COALESCE(p.tiktok_views, 0)) DESC LIMIT 1`).get(desde, maduro);
   return r || null;
 }

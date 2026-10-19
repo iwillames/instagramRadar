@@ -276,12 +276,15 @@ async function businessDiscovery(username) {
 // Publicação de conteúdo (Content Publishing API)
 // Fluxo: criar container -> aguardar FINISHED -> media_publish
 // ---------------------------------------------------------------
-async function criarContainer({ tipo = 'IMAGE', imagemUrl, videoUrl, legenda, capaUrl }) {
+// teste = graduation_strategy de um Reel de teste ('MANUAL' | 'SS_PERFORMANCE'): vai primeiro só para quem não segue
+// e não aparece no perfil (trial_params, liberado pela Meta em 03/12/2025; ver src/reels_teste.js)
+async function criarContainer({ tipo = 'IMAGE', imagemUrl, videoUrl, legenda, capaUrl, teste = null }) {
   const params = { caption: legenda || '' };
   if (tipo === 'REELS') {
     params.media_type = 'REELS';
     params.video_url = videoUrl;
-    params.share_to_feed = 'true';
+    if (teste) params.trial_params = JSON.stringify({ graduation_strategy: teste });
+    else params.share_to_feed = 'true';
     if (capaUrl) params.cover_url = capaUrl;
   } else {
     params.image_url = imagemUrl;
