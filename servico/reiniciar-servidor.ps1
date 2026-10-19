@@ -6,6 +6,10 @@ param([int]$EsperaMaxSeg = 1500)
 $ErrorActionPreference = 'Stop'
 $base = 'http://127.0.0.1:3100'
 $t0 = Get-Date
+# 19/10/2026: entre conferir "ocupado" e matar o Node o agendador comecou uma DM, que ficou interrompida no meio.
+# Agora pede antes uma pausa ao agente (nenhum ciclo novo comeca; expira sozinha) e espera o ciclo em curso acabar.
+function Pausar([int]$min) { try { Invoke-RestMethod "$base/api/agente/pausar-reinicio" -Method Post -ContentType 'application/json' -Body (@{ min = $min } | ConvertTo-Json) -TimeoutSec 15 | Out-Null } catch { } }
+Pausar 5
 while ($true) {
   $motivo = $null
   try {
@@ -24,11 +28,13 @@ while ($true) {
       if (@($f.ativas).Count -gt 0) { $motivo = 'Fabrica de Reels em execucao (lote ou Reel avulso)' }
       $c = (Invoke-RestMethod "$base/api/carrosseis" -TimeoutSec 25).carrosseis | Where-Object { $_.status -eq 'GERANDO' }
       if ($c) { $motivo = "carrossel #$(($c | Select-Object -First 1).id) sendo gerado" }
+      $r = Invoke-RestMethod "$base/api/reunioes" -TimeoutSec 25
+      if ($r.andamento) { $motivo = "reuniao #$($r.andamento.reuniao_id) dos robos em andamento" }
     }
   } catch { $motivo = $null }   # servidor ja fora do ar: nada a proteger
   if (-not $motivo) { break }
-  if (((Get-Date) - $t0).TotalSeconds -gt $EsperaMaxSeg) { "DESISTI: $motivo ha mais de $EsperaMaxSeg s. Nada foi reiniciado."; exit 1 }
-  "aguardando: $motivo"; Start-Sleep -Seconds 15
+  if (((Get-Date) - $t0).TotalSeconds -gt $EsperaMaxSeg) { Pausar 0; "DESISTI: $motivo ha mais de $EsperaMaxSeg s. Nada foi reiniciado."; exit 1 }
+  "aguardando: $motivo"; Pausar 5; Start-Sleep -Seconds 15
 }
 try { $s = Invoke-RestMethod "$base/api/saude" -TimeoutSec 10; Stop-Process -Id $s.pid -Force } catch { 'servidor ja estava fora do ar' }
 $t1 = Get-Date

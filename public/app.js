@@ -1103,6 +1103,11 @@ async function carregarReuniao(id = null) {
   const bd = $('#badge-reuniao'); bd.hidden = !pendentes; bd.textContent = pendentes;
   sel.innerHTML = lista.reunioes.map((r) => `<option value="${r.id}">#${r.id} · ${dataHoraBr(r.criado_em)} · ${esc(ROTULO_REU[r.status] || r.status)}</option>`).join('') || '<option value="">nenhuma reunião ainda</option>';
   const andamento = lista.andamento;
+  // tema da parte 2 (modelo de negócio): vazio = o próximo do rodízio
+  const selTema = $('#reu-tema');
+  const temaEscolhido = selTema.value;
+  selTema.innerHTML = `<option value="">Tema: ${esc(lista.proximo_tema || 'rodízio')} (rodízio)</option>` + (lista.temas || []).map((t) => `<option value="${esc(t.chave)}">Tema: ${esc(t.nome)}</option>`).join('');
+  selTema.value = temaEscolhido;
   $('#reu-convocar').disabled = Boolean(andamento);
   const alvo = id || reu.atual || (andamento && andamento.reuniao_id) || (lista.reunioes[0] && lista.reunioes[0].id);
   if (alvo) { reu.atual = alvo; sel.value = String(alvo); desenharReuniao(await api(`/api/reunioes/${alvo}`)); }
@@ -1120,22 +1125,49 @@ async function carregarReuniao(id = null) {
   if (andamento && estado.tela === 'reuniao') reu.timer = setTimeout(() => carregarReuniao(reu.atual), 4000);
 }
 
+const SECAO_REU = { operacao: 'Parte 1 · operação do funil', abertura: 'Parte 2 · modelo de negócio', ideias: 'Rodada 1 · cada um traz uma alternativa', debate: 'Rodada 2 · debate: cada um responde à ideia de outro', resposta: 'Rodada 3 · os autores respondem às críticas' };
+const POSICAO_REU = { apoio: 'apoia', contra: 'contra', melhoro: 'melhora' };
+
 function desenharReuniao(r) {
+  const rel = $('#reu-relatorio');
   if (!r) {
-    $('#reu-info').textContent = '';
-    $('#reu-propostas').innerHTML = '<div class="vazio">Nenhuma reunião ainda. Convoque a primeira: os robôs leem os números da semana e trazem até 3 propostas.</div>';
-    $('#reu-conversa').innerHTML = ''; $('#reu-ata').textContent = '';
+    $('#reu-info').textContent = ''; rel.hidden = true;
+    $('#reu-propostas').innerHTML = '<div class="vazio">Nenhuma reunião ainda. Convoque a primeira: os robôs leem os números da semana, debatem o modelo de negócio e trazem decisões para você.</div>';
+    $('#reu-conversa').innerHTML = ''; $('#reu-ata').textContent = ''; $('#reu-modelo').innerHTML = '';
     return;
   }
   $('#reu-info').textContent = `Reunião #${r.id} · ${dataHoraBr(r.criado_em)} · ${r.origem}${r.custo_usd != null ? ` · US$ ${Number(r.custo_usd).toFixed(3)}` : ''}`;
-  $('#reu-conversa').innerHTML = (r.falas || []).map((f) => `
+  rel.hidden = r.status === 'ANDAMENTO'; rel.href = `/api/reunioes/${r.id}/relatorio`;
+  // a conversa ganha um título a cada parte/rodada
+  let secao = '';
+  $('#reu-conversa').innerHTML = (r.falas || []).map((f) => {
+    const s = f.parte === 'modelo' ? f.rodada : 'operacao';
+    const titulo = s !== secao ? `<div class="reu-secao">${esc(SECAO_REU[s] || s)}${s === 'abertura' && r.tema ? `: ${esc(r.tema)}` : ''}</div>` : '';
+    secao = s;
+    const quem = f.rodada === 'debate' && f.responde_a
+      ? `<b>${esc(f.nome)}</b> → <b class="reu-alvo">${esc(f.responde_a)}</b> <span class="tag reu-pos-${esc(f.posicao)}">${esc(POSICAO_REU[f.posicao] || f.posicao)} · ideia ${esc(f.ideia_n)}</span>`
+      : `<b>${esc(f.nome)}</b> <span class="muted">${esc(f.cargo || '')}</span>`;
+    const ideia = f.rodada === 'ideias' && f.ideia ? `<div class="reu-ideia">💡 Ideia ${esc(f.ideia_n)}: <b>${esc(f.ideia.titulo)}</b><br><span class="muted">${esc(f.ideia.hipotese)}</span></div>`
+      : f.rodada === 'resposta' && f.ideia ? `<div class="reu-ideia">✏️ Ideia ${esc(f.ideia_n)} ajustada: <b>${esc(f.ideia.titulo)}</b></div>`
+        : f.proposta ? `<div class="reu-ideia">💡 ${esc(f.proposta.titulo)}</div>` : '';
+    return `${titulo}
     <div class="reu-fala${f.erro ? ' erro' : ''}" style="--cor:${corReu(f.cor)}">
-      <div class="reu-quem"><b>${esc(f.nome)}</b> <span class="muted">${esc(f.cargo || '')}</span></div>
-      <p>${esc(f.texto)}</p>
-      ${f.proposta ? `<div class="reu-ideia">💡 ${esc(f.proposta.titulo)}</div>` : ''}
+      <div class="reu-quem">${quem}</div>
+      <p>${esc(f.texto)}</p>${ideia}
       ${f.numeros_fora_da_pauta ? `<span class="tag">número fora da pauta: ${esc(f.numeros_fora_da_pauta.join(', '))}</span>` : ''}
-    </div>`).join('') || (r.status === 'ANDAMENTO' ? '<div class="vazio">Os robôs estão lendo a pauta…</div>' : '<div class="vazio">Sem falas.</div>');
+    </div>`;
+  }).join('') || (r.status === 'ANDAMENTO' ? '<div class="vazio">Os robôs estão lendo a pauta…</div>' : '<div class="vazio">Sem falas.</div>');
   $('#reu-ata').textContent = r.status === 'ERRO' ? `A reunião não terminou: ${r.erro || 'erro'}` : (r.ata || (r.status === 'ANDAMENTO' ? 'O REI fecha a ata no fim da conversa.' : ''));
+  const m = r.modelo;
+  const listaReu = (titulo, itens) => (itens && itens.length ? `<div class="reu-bloco"><b>${titulo}</b><ul>${itens.join('')}</ul></div>` : '');
+  $('#reu-modelo').innerHTML = !m ? `<p class="muted">${r.status === 'ANDAMENTO' ? 'O debate começa depois da parte 1.' : 'Esta reunião não teve a parte 2 (veio antes de 19/10 ou estava desligada).'}</p>`
+    : m.erro ? `<p><b>${esc(m.tema)}</b>: o debate não terminou (${esc(m.erro)}).</p>`
+      : !m.resumo ? `<p class="muted"><b>${esc(m.tema)}</b>: os robôs estão debatendo…</p>`
+        : `<p class="reu-tema"><b>${esc(m.tema)}</b> · <span class="muted">${esc(m.pergunta)}</span></p><p class="reu-ata">${esc(m.resumo)}</p>`
+          + listaReu('Consensos', (m.consensos || []).map((c) => `<li>${esc(c)}</li>`))
+          + listaReu('Divergências', (m.divergencias || []).map((d) => `<li><b>${esc(d.ponto)}</b>: a favor, ${esc(d.a_favor)}; contra, ${esc(d.contra)}</li>`))
+          + listaReu('Descartadas', (m.descartadas || []).map((d) => `<li><b>${esc(d.ideia)}</b>: ${esc(d.motivo)}</li>`))
+          + listaReu('Dados que faltam', (m.dados_que_faltam || []).map((d) => `<li>${esc(d)}</li>`));
   const props = r.propostas || [];
   const cartao = (p) => {
     const mudanca = p.tipo === 'config'
@@ -1144,8 +1176,10 @@ function desenharReuniao(r) {
     const botoes = p.status === 'PROPOSTA'
       ? `<div class="acoes"><button class="btn btn-primario btn-mini" data-decidir="aprovar" data-id="${p.id}">${p.tipo === 'config' ? 'Aprovar e aplicar' : 'Aprovar'}</button><button class="btn btn-mini" data-decidir="recusar" data-id="${p.id}">Recusar</button></div>` : '';
     return `<div class="item reu-prop ${p.status === 'PROPOSTA' ? 'pendente' : ''}"><div class="corpo">
-      <div class="titulo">#${p.id} ${esc(p.titulo)} <span class="tag">de ${esc(p.proponente)}</span> <span class="tag reu-st-${esc(p.status)}">${esc(ROTULO_PROP[p.status] || p.status)}</span></div>
+      <div class="titulo">#${p.id} ${esc(p.titulo)} <span class="tag">${p.parte === 'modelo' ? '🧭 modelo de negócio · ideia de' : 'funil · de'} ${esc(p.proponente)}</span> <span class="tag reu-st-${esc(p.status)}">${esc(ROTULO_PROP[p.status] || p.status)}</span></div>
+      ${p.hipotese ? `<div class="reu-linha">💡 <b>Hipótese:</b> ${esc(p.hipotese)}</div>` : ''}
       <div class="reu-linha"><b>Por quê:</b> ${esc(p.porque)}</div>
+      ${p.executa ? `<div class="reu-linha">👷 <b>Quem executa:</b> ${esc(p.executa)}</div>` : ''}
       <div class="reu-linha">🎯 <b>Meta:</b> ${esc(p.indicador_nome)} de <b>${p.valor_atual ?? '–'}</b> para <b>${p.alvo}</b> em ${p.prazo_dias} dias</div>
       ${mudanca}
       <div class="reu-linha muted">⚠️ Risco: ${esc(p.risco || '–')} · Supervisor: ${esc(p.supervisao || '–')}</div>
@@ -1161,7 +1195,10 @@ function desenharReuniao(r) {
 
 async function convocarReuniao() {
   const b = $('#reu-convocar'); b.disabled = true;
-  try { const r = await api('/api/reunioes/convocar', { metodo: 'POST', body: {} }); reu.atual = r.id; toast(`Reunião #${r.id} convocada: os robôs estão conversando`, 'ok'); }
+  try {
+    const r = await api('/api/reunioes/convocar', { metodo: 'POST', body: { tema: $('#reu-tema').value || null } });
+    reu.atual = r.id; toast(`Reunião #${r.id} convocada: os robôs estão conversando${r.tema ? ` (modelo de negócio: ${r.tema})` : ''}`, 'ok');
+  }
   catch (e) { toast(e.message, 'erro'); }
   await carregarReuniao(reu.atual);
 }

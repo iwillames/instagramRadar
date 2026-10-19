@@ -480,22 +480,25 @@
         <header class="tela-header">
           <div>
             <h2>Sala de reunião</h2>
-            <p class="muted">Os robôs leem os números da semana, conversam e propõem metas. Nada muda sem o seu OK · toda segunda 09:00</p>
+            <p class="muted">Parte 1: os números da semana e metas para o funil. Parte 2: os robôs debatem o modelo de negócio entre si. Nada muda sem o seu OK · toda segunda 09:00</p>
           </div>
           <div class="acoes">
             <select id="reu-lista" class="select" aria-label="Reunião"></select>
+            <select id="reu-tema" class="select" aria-label="Tema do modelo de negócio"></select>
             <button class="btn btn-primario" id="reu-convocar">Convocar reunião</button>
           </div>
         </header>
         <div class="card reu-andamento" id="reu-andamento" hidden></div>
         <div class="card">
-          <div class="card-head"><h3>Propostas para você decidir</h3><span class="muted" id="reu-info"></span></div>
+          <div class="card-head"><h3>Decisões para você tomar</h3><span class="muted" id="reu-info"></span><a class="btn btn-mini" id="reu-relatorio" target="_blank" rel="noopener" hidden>📄 Relatório</a></div>
           <div id="reu-propostas" class="lista"></div>
         </div>
         <div class="grid-2">
           <div class="card"><h3>Conversa</h3><div id="reu-conversa" class="reu-conversa"></div></div>
           <div class="card">
-            <h3>Ata do REI</h3>
+            <h3>Modelo de negócio: o que a sala concluiu</h3>
+            <div id="reu-modelo" class="reu-modelo"></div>
+            <h3 class="reu-sub">Ata do REI (funil)</h3>
             <p id="reu-ata" class="reu-ata"></p>
             <h3 class="reu-sub">Metas aprovadas em acompanhamento</h3>
             <div id="reu-metas" class="lista compacta"></div>

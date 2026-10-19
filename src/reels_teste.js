@@ -224,22 +224,48 @@ async function preparar({ simular = false, chave = null } = {}) {
     VALUES('REELS', ?, ?, ?, 'AGENDADO', ?, ?, ?)`);
   const insTeste = db.prepare(`INSERT INTO reels_teste(dia, chave, origem_pub_id, variante, gancho, horario, publicacao_id, video_url, status, criado_em)
     VALUES(?,?,?,?,?,?,?,?,'AGENDADO',?)`);
+  // 19/10/2026: o PUT da 3ª versão deu HTTP 520 (instabilidade da Higgsfield) e a exceção no meio do laço deixou as 2
+  // primeiras agendadas SEM a prévia com o botão de cancelar (e a 3ª nunca foi tentada de novo: já havia linhas do dia).
+  // Agora cada envio tenta 3 vezes; a versão que não sobe fica de fora e a prévia sai sempre para o que foi agendado.
+  const subir = async (arquivo) => {
+    let ultimo;
+    for (let t = 1; t <= 3; t++) {
+      try { return await d.hfMcp.enviarArquivo(arquivo, 'video/mp4'); }
+      catch (e) { ultimo = e; if (t < 3) await new Promise((ok) => setTimeout(ok, t * 20000)); }
+    }
+    throw ultimo;
+  };
+  const agendadas = [];
+  const falhas = [];
   for (const v of versoes) {
-    const up = await d.hfMcp.enviarArquivo(v.arquivo, 'video/mp4');
+    let up;
+    try { up = await subir(v.arquivo); } catch (e) { falhas.push(`${hora(v.horario)} (${e.message})`); continue; }
     const pubId = Number(insPub.run(up.url, ep.pub.legenda, v.horario, c.graduacao, agora(), agora()).lastInsertRowid);
     v.publicacao_id = pubId; v.video_url = up.url;
     insTeste.run(hoje, ep.chave, ep.pub.id, v.variante, v.gancho, v.horario, pubId, up.url, agora());
+    agendadas.push(v);
   }
-  log('info', `Reels de teste de ${hoje}: ${versoes.length} versões de "${ep.titulo}" (${versoes.map((v) => `${hora(v.horario)} "${umaLinha(v.gancho)}" #${v.publicacao_id}`).join(' · ')})`);
-  await previa(ep, versoes);
-  return { chave: ep.chave, versoes: versoes.map(({ arquivo, quadro, ...v }) => v) };
+  if (!agendadas.length) return { erro: `nenhuma versão subiu para a Higgsfield: ${falhas.join('; ')}` };
+  log(falhas.length ? 'aviso' : 'info', `Reels de teste de ${hoje}: ${agendadas.length} versões de "${ep.titulo}" (${agendadas.map((v) => `${hora(v.horario)} "${umaLinha(v.gancho)}" #${v.publicacao_id}`).join(' · ')})${falhas.length ? `; fora por falha no envio: ${falhas.join('; ')}` : ''}`);
+  await previa(ep, agendadas, falhas.length ? `⚠️ ${falhas.length} versão(ões) não subiram para a Higgsfield e ficaram de fora: ${esc(falhas.join('; '))}` : '');
+  return { chave: ep.chave, versoes: agendadas.map(({ arquivo, quadro, ...v }) => v), falhas };
 }
 
-async function previa(ep, versoes) {
+// Reenvia a prévia (com o botão de cancelar) das versões de hoje que ainda vão sair
+async function reenviarPrevia(nota = '') {
+  const linhas = db.prepare("SELECT * FROM reels_teste WHERE dia=? AND status='AGENDADO' ORDER BY horario").all(dataLocal(new Date()));
+  if (!linhas.length) return { enviadas: 0 };
+  const f = lara.fila().find((e) => e.chave === linhas[0].chave);
+  await previa({ chave: linhas[0].chave, titulo: f ? f.titulo : linhas[0].chave },
+    linhas.map((l) => ({ horario: l.horario, gancho: l.gancho, video_url: l.video_url, publicacao_id: l.publicacao_id })), nota);
+  return { enviadas: linhas.length };
+}
+
+async function previa(ep, versoes, nota = '') {
   if (!d || !d.telegram) return;
   await avisar(`🧪 <b>Reels de teste de hoje</b>: ${versoes.length} versões de "${esc(ep.titulo)}", o episódio da Lara que saiu ontem.\n`
     + 'Muda só a frase dos primeiros 3 s. Vão só para quem não segue e não aparecem no perfil; zero crédito.\n'
-    + 'Cada uma sai sozinha no horário; o botão impede.');
+    + `Cada uma sai sozinha no horário; o botão impede.${nota ? `\n${nota}` : ''}`);
   for (const v of versoes) {
     await d.telegram.enviarMidia('video', v.video_url, `🧪 ${hora(v.horario)} · "${esc(umaLinha(v.gancho))}"`,
       { botoes: [[{ text: '🗑 Não publicar', callback_data: `rtcanc:${v.publicacao_id}` }]] }).catch(() => false);
@@ -405,4 +431,4 @@ function iniciar(deps) {
   setInterval(rodada, 5 * 60000).unref();
 }
 
-module.exports = { iniciar, preparar, medir, resultado, textoResultado, estado, ligar, cancelar, conferirGancho, linhas, GANCHOS };
+module.exports = { iniciar, preparar, reenviarPrevia, medir, resultado, textoResultado, estado, ligar, cancelar, conferirGancho, linhas, GANCHOS };

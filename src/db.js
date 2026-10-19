@@ -462,6 +462,13 @@ function migrar() {
     tipo TEXT, chave TEXT, valor TEXT, tarefa TEXT, supervisao TEXT, status TEXT,
     decidido_em TEXT, decidido_por TEXT, valor_inicial TEXT, aplicado_em TEXT, resultado TEXT, criado_em TEXT
   )`);
+  // Parte 2 da reunião (19/10/2026): debate do modelo de negócio (tema + síntese do REI) e o relatório de cada reunião;
+  // os planos do debate entram em reuniao_propostas com parte='modelo', a hipótese e quem executa
+  const colunasDe = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  const reu = colunasDe('reunioes');
+  for (const col of ['tema', 'modelo', 'relatorio']) if (!reu.includes(col)) db.exec(`ALTER TABLE reunioes ADD COLUMN ${col} TEXT`);
+  const rp = colunasDe('reuniao_propostas');
+  for (const col of ['parte', 'hipotese', 'executa']) if (!rp.includes(col)) db.exec(`ALTER TABLE reuniao_propostas ADD COLUMN ${col} TEXT`);
 }
 
 // O esquema é criado ao carregar o módulo (idempotente), para que qualquer

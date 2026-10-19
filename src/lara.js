@@ -20,7 +20,9 @@ const ESTUDIO = 'her modern 3D printing studio: 3D printers working, shelves wit
 const PRONUNCIA = 'When she says the brand name "WilPrintFlow", pronounce it in Brazilian Portuguese as "Uíl Print Flôu".';
 // Falas (16/10/2026, pedido do Isaac: "quero atenção às falas"): sotaque brasileiro, ritmo natural, palavra por palavra do roteiro
 const FALA = 'She speaks natural Brazilian Portuguese with a Brazilian accent (from Brazil, never European Portuguese), at a relaxed conversational pace, and says EXACTLY the quoted words, without adding, skipping or changing any word.';
-const FINAL = 'Handheld creator-style framing; lighting as described in the scene (soft natural daylight unless the scene says otherwise). Voice clear and in front of the music. No text on screen, no subtitles, no logos.';
+// Luz (17/10/2026, o Isaac achou os vídeos escuros): sempre claro, mesmo em cena de noite (as luzes do estúdio acesas)
+const LUZ = 'Bright, evenly lit, colorful image: soft natural daylight with white walls; if the scene happens at night, the studio lights are fully on. Never a dark, dim or moody image.';
+const FINAL = `Handheld creator-style framing. ${LUZ} Voice clear and in front of the music. No text on screen, no subtitles, no logos.`;
 const HASH = '#impressao3d #impressora3d #maker #empreendedorismo';
 
 // cena = quadro inicial (gerado a partir da referência); video = o que acontece e a fala; legenda fecha com pergunta
@@ -74,7 +76,7 @@ const EPISODIOS = [
     legenda: `Cliente que pede toda semana vira bagunça na hora de acertar? O WilPrintFlow junta as ordens de produção e as cotações do cliente, gera a conta a receber, pode já dar baixa no caixa e emite um recibo com os itens, os valores e o saldo. O recibo sai em PDF; nota fiscal continua no seu emissor.\n\nComo você fecha a conta com cliente frequente? 👇\n\nTeste grátis de 14 dias: link da bio.\n\n${HASH} #gestao`,
     titulo_tiktok: 'Acerto com cliente sem confusão: recibo na hora 🧾 #impressao3d #empreendedorismo' },
   { chave: 'impressora-parada', titulo: 'Impressora parada', tipo: 'sistema',
-    cena: 'Late evening in the studio: she sits on a stool with a laptop on her lap, the screen light on her face turning red (screen not readable), a 3D printer stopped behind her.',
+    cena: 'She sits on a stool in her bright studio with a laptop on her lap, a red alert glow on the laptop screen (screen not readable), a 3D printer stopped behind her.',
     video: `She looks up from the laptop toward the camera, alert, and says in Brazilian Portuguese: "Impressora parada? Com o WilPrintFlow aberto, o aviso aparece na hora." ${PRONUNCIA} Music: soft beat interrupted by an alert sound, then calm again.`,
     legenda: `Com o WilPrintFlow aberto, ele confere suas Bambu Lab conectadas a cada 30 segundos e mostra um aviso grande quando uma impressora para no meio do trabalho (erro, pausa ou offline), com o nome do arquivo. Por enquanto vale só para Bambu Lab e só com o app aberto.\n\nQuantas horas de impressão você já perdeu sem saber que a máquina tinha parado? 👇\n\nTeste grátis de 14 dias: link da bio.\n\n${HASH} #bambulab`,
     titulo_tiktok: 'Impressora parou no meio? O aviso aparece na hora ⚠️ #bambulab #impressao3d' },
@@ -135,7 +137,7 @@ const EPISODIOS = [
 ];
 
 function promptImagem(ep) {
-  return `Photorealistic vertical smartphone video still of ${QUEM}, in ${ESTUDIO}. ${ep.cena} Expressive, charismatic creator energy, waist-up. No logos, no brand names, no readable text.`;
+  return `Photorealistic vertical smartphone video still of ${QUEM}, in ${ESTUDIO}. ${ep.cena} ${LUZ} Expressive, charismatic creator energy, waist-up. No logos, no brand names, no readable text.`;
 }
 function promptVideo(ep) {
   return `Vertical realistic smartphone video. Character: ${QUEM}. Setting: ${ESTUDIO}. ${ep.video} ${FALA} ${FINAL}`;

@@ -609,6 +609,17 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .tag.reu-st-APLICADA, .tag.reu-st-APROVADA, .tag.reu-st-CONCLUIDA { background: var(--verde-soft); color: var(--verde); }
 .tag.reu-st-REPROVADA, .tag.reu-st-ERRO { background: var(--vermelho-soft); color: var(--vermelho); }
 .tag.reu-st-RECUSADA, .tag.reu-st-ARQUIVADA { background: var(--cinza-soft); color: var(--text-faint); }
+/* parte 2 da reunião: debate do modelo de negócio (19/10/2026) */
+.reu-secao { margin-top: 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); border-bottom: 1px solid var(--border-soft); padding-bottom: 4px; }
+.reu-alvo { color: var(--text); }
+.tag.reu-pos-apoio { background: var(--verde-soft); color: var(--verde); }
+.tag.reu-pos-contra { background: var(--vermelho-soft); color: var(--vermelho); }
+.tag.reu-pos-melhoro { background: var(--laranja-soft); color: var(--laranja); }
+.reu-modelo .reu-tema { margin-bottom: 6px; }
+.reu-modelo .reu-bloco { margin-top: 10px; font-size: 13px; color: var(--text-soft); }
+.reu-modelo .reu-bloco ul { margin: 4px 0 0 18px; }
+.reu-modelo .reu-bloco li { margin: 3px 0; word-break: break-word; }
+.card-head #reu-relatorio { margin-left: auto; }
 .reu-outras { margin-top: 10px; }
 .reu-outras summary { cursor: pointer; color: var(--text-faint); font-size: 12.5px; padding: 6px 2px; }
 .reu-outras .lista { margin-top: 8px; opacity: .85; }

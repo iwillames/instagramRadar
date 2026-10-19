@@ -900,6 +900,8 @@ rota('POST', '/api/carrossel-semanal/preparar', ({ body }) => carrosselSemanal.p
 rota('GET', '/api/reels-teste', () => reelsTeste.estado());
 rota('POST', '/api/reels-teste/preparar', ({ body }) => reelsTeste.preparar({ simular: Boolean(body && body.simular), chave: (body && body.chave) || null }));
 rota('POST', '/api/reels-teste/medir', () => reelsTeste.medir({ forcar: true }));
+// reenvia ao Telegram a prévia (com "Não publicar") das versões de hoje que ainda vão sair
+rota('POST', '/api/reels-teste/previa', ({ body }) => reelsTeste.reenviarPrevia(String((body && body.nota) || '').slice(0, 500)));
 rota('POST', '/api/reels-teste/ligar', ({ body }) => reelsTeste.ligar({ inicio: (body && body.inicio) || null, dias: (body && Number(body.dias)) || null }));
 rota('GET', '/api/tiktok-negocio', () => tiktokNegocio.estado());
 rota('GET', '/api/ia/uso', ({ query }) => iaMod.resumoUso(new Date(Date.now() - (Number(query.dias) || 1) * 86400000).toISOString()));
@@ -934,11 +936,19 @@ rota('POST', '/api/jev/backtest', async ({ body }) => jevMod.backtest({ limite: 
 // GIL: análise do funil da semana (gargalo + ação); também grava o último resultado para a sala dos robôs
 rota('GET', '/api/gil', () => gil.analisar());
 // Sala de reunião dos robôs (src/reuniao.js): conversa, ata, propostas para o Isaac aprovar e metas em acompanhamento
-rota('GET', '/api/reunioes', () => ({ reunioes: reuniao.listar(), andamento: reuniao.estado(), metas: reuniao.metas(), tarefas: reuniao.tarefas() }));
+rota('GET', '/api/reunioes', () => ({ reunioes: reuniao.listar(), andamento: reuniao.estado(), metas: reuniao.metas(), tarefas: reuniao.tarefas(),
+  temas: reuniao.TEMAS_MODELO.map(({ chave, nome }) => ({ chave, nome })), proximo_tema: reuniao.escolherTema(null).nome }));
 rota('GET', '/api/reunioes/:id', ({ params }) => { const r = reuniao.obter(params.id); if (!r) throw new ErroHttp(404, 'Reunião não encontrada'); return { ...r, andamento: reuniao.estado() }; });
+// tema: chave de TEMAS_MODELO, um assunto livre ou vazio (rodízio) para a parte 2, o debate do modelo de negócio
 rota('POST', '/api/reunioes/convocar', async ({ body }) => {
-  try { return await reuniao.convocar({ origem: 'painel', telegram: !(body && body.telegram === false) }); }
+  try { return await reuniao.convocar({ origem: 'painel', telegram: !(body && body.telegram === false), tema: (body && body.tema) || null, apenasModelo: Boolean(body && body.apenas_modelo) }); }
   catch (e) { throw new ErroHttp(409, e.message); }
+});
+// reenvia a ata, as decisões com botões e o relatório ao Telegram
+rota('POST', '/api/reunioes/:id/enviar', async ({ params }) => {
+  if (!reuniao.obter(params.id)) throw new ErroHttp(404, 'Reunião não encontrada');
+  await reuniao.enviarAta(Number(params.id));
+  return { ok: true };
 });
 rota('POST', '/api/reunioes/propostas/:id/decidir', ({ params, body }) => {
   try { return reuniao.decidir(params.id, body && body.decisao, 'painel'); }
@@ -962,6 +972,8 @@ rota('POST', '/api/agente/config', ({ body }) => {
   try { return { ok: true, config: agente.salvarCfg(body || {}) }; }
   catch (e) { throw new ErroHttp(400, e.message); }
 });
+// Reinício seguro: nenhum ciclo novo do agente começa por {min} minutos (0 libera); usado por servico\reiniciar-servidor.ps1
+rota('POST', '/api/agente/pausar-reinicio', ({ body }) => agente.pausarParaReinicio(body && body.min != null ? body.min : 5));
 rota('POST', '/api/agente/executar', async ({ body }) => {
   const ciclo = String((body && body.ciclo) || '');
   try {
@@ -1417,6 +1429,15 @@ const servidor = http.createServer(async (req, res) => {
       });
       const { Readable } = require('node:stream');
       return Readable.fromWeb(origem.body).pipe(res);
+    }
+    // Relatório de uma reunião dos robôs: HTML (padrão) ou ?formato=md
+    const mRel = url.pathname.match(/^\/api\/reunioes\/(\d+)\/relatorio$/);
+    if (mRel && req.method === 'GET') {
+      const md = query.formato === 'md';
+      const conteudo = reuniao.relatorio(mRel[1], md ? 'md' : 'html');
+      if (conteudo == null) return enviarJson(res, 404, { erro: 'Reunião não encontrada' });
+      res.writeHead(200, { 'Content-Type': `${md ? 'text/markdown' : 'text/html'}; charset=utf-8`, 'Cache-Control': 'no-store' });
+      return res.end(conteudo);
     }
     // Relatório em markdown
     if (url.pathname === '/api/relatorio.md' && req.method === 'GET') {

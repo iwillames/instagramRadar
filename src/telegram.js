@@ -94,6 +94,22 @@ async function enviarArquivo(tipo, url, corpo) {
   return j.result;
 }
 
+// Arquivo gerado pelo Radar (ex.: o relatório da reunião em HTML), enviado como documento
+async function enviarDocumento(nome, conteudo, legenda = '', { chatId = null, tipo = 'text/html' } = {}) {
+  const chat = chatId || chatPareado();
+  if (!configurado() || !chat) return false;
+  const fd = new FormData();
+  fd.set('chat_id', String(chat));
+  if (legenda) { fd.set('caption', String(legenda).slice(0, 1000)); fd.set('parse_mode', 'HTML'); }
+  fd.set('document', new Blob([conteudo], { type: `${tipo}; charset=utf-8` }), nome);
+  try {
+    const r = await fetch(`${API}/sendDocument`, { method: 'POST', body: fd, signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error(j.description || r.status);
+    return true;
+  } catch (e) { console.error('[telegram] documento falhou:', e.message); return false; }
+}
+
 // Avisos do agente: junta mensagens próximas para não virar spam
 let pendentesAviso = [];
 let timerAviso = null;
@@ -443,4 +459,4 @@ function iniciar(deps) {
   else console.log(`  Telegram: ligado, aguardando pareamento. Envie ao bot: /parear ${codigoPareamento}`);
 }
 
-module.exports = { iniciar, enviar, enviarMidia, notificar, aoRegistrarAgente, estado, configurado, registrarComando, registrarCallback, pedirConfirmacao, esc, chatPareado };
+module.exports = { iniciar, enviar, enviarMidia, enviarDocumento, notificar, aoRegistrarAgente, estado, configurado, registrarComando, registrarCallback, pedirConfirmacao, esc, chatPareado };

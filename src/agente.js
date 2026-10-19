@@ -1085,6 +1085,7 @@ function proximoEnvioAprovado(cfg) {
 
 async function enviarPendentes() {
   if (ocupado) return { pulado: `ocupado em ${ocupado}` };
+  if (emPausaReinicio()) return { pulado: 'pausa para reiniciar o servidor' };
   const cfg = obterCfg();
   if (cfg.modo === 'desligado') return { pulado: 'agente desligado' };
   if (!dentroDaJanela(cfg.janela)) return { pulado: `fora da janela ${cfg.janela}` };
@@ -1128,6 +1129,7 @@ async function enviarTodos() {
         if (!proximo) { loteEmAndamento.parado = 'fila vazia'; break; }
         if (proximo.tipo !== 'resposta' && enviadosFrioHoje() >= tetoFrio(cfg)) { loteEmAndamento.parado = `teto diário (${tetoFrio(cfg)}) atingido`; break; }
         while (ocupado) await new Promise((r) => setTimeout(r, 2000));
+        if (emPausaReinicio()) { loteEmAndamento.parado = 'pausa para reiniciar o servidor'; break; }
         ocupado = 'enviar';
         try { await enviarUm(proximo, { forcar: true }); loteEmAndamento.enviados++; }
         catch { loteEmAndamento.erros++; if (loteEmAndamento.erros >= 3) { loteEmAndamento.parado = '3 erros seguidos'; ocupado = null; break; } }
@@ -1703,6 +1705,21 @@ async function responderComentariosProprios({ limite = 3 } = {}) {
 
 let timer = null;
 let ultimaTentativa = { prospectar: 0, monitorar: 0, engajar: 0, responder: 0, trial: 0 };
+// Reinício seguro (19/10/2026): o script de reinício via "ocupado" vazio e matava o Node logo depois; nesse intervalo o
+// agendador começou a DM para @familiaa3d_ e ela ficou INTERROMPIDA (ERRO para revisão, sem reenvio). Agora o script
+// pede uma pausa antes (nenhum ciclo novo começa; expira sozinha) e só encerra quando o ciclo em curso termina:
+// entre um passo e outro do ciclo "ocupado" fica vazio, por isso o ciclo inteiro conta como ocupado.
+let pausaReinicioAte = 0;
+let cicloEmCurso = false;
+const emPausaReinicio = () => Date.now() < pausaReinicioAte;
+function pausarParaReinicio(min = 5) {
+  const m = Math.min(Math.max(Number(min), 0), 10);
+  const jaPausado = emPausaReinicio();
+  pausaReinicioAte = m > 0 ? Date.now() + m * 60000 : 0;
+  if (m > 0 && !jaPausado) registrar('info', 'agendador', `Pausa de ${m} min para reiniciar o servidor: nenhum ciclo novo começa.`);
+  return { pausa_ate: m > 0 ? new Date(pausaReinicioAte).toISOString() : null, ocupado: ocupadoAgora() };
+}
+const ocupadoAgora = () => ocupado || (cicloEmCurso ? 'ciclo do agendador' : null);
 function iniciar() {
   if (timer) return;
   sanearEnviosPresos();
@@ -1710,7 +1727,13 @@ function iniciar() {
     const cfg = obterCfg();
     alertarParado();
     try { subirEscada(); } catch (e) { registrar('erro', 'escada', e.message); }
-    if (cfg.modo === 'desligado' || ocupado) return;
+    if (cfg.modo === 'desligado' || ocupado || cicloEmCurso || emPausaReinicio()) return;
+    cicloEmCurso = true;
+    try { await cicloAgendador(cfg); } finally { cicloEmCurso = false; }
+  }, 60000);
+}
+
+async function cicloAgendador(cfg) {
     try {
       const r = await enviarPendentes();
       if (r.enviado) registrar('info', 'agendador', `Envio #${r.enviado} concluído (${enviadosFrioHoje()}/${cfg.max_dia} a frio, ${respostasHojeEnviadas()} réplica(s) hoje)`);
@@ -1760,7 +1783,6 @@ function iniciar() {
       try { const r = await prospectar({ limite: cfg.prospectar_lote || 5 }); registrar('info', 'agendador', `Prospecção: ${r.analisados} posts, ${r.novos_leads} leads novos, ${r.abordagens} abordagens, ${r.descartados} descartados`); }
       catch (e) { registrar('erro', 'agendador', `prospectar: ${e.message}`); }
     }
-  }, 60000);
 }
 
 function status() {
@@ -1768,7 +1790,8 @@ function status() {
   return {
     modos: MODOS,
     config: cfg,
-    ocupado,
+    ocupado: ocupadoAgora(),
+    pausa_reinicio: emPausaReinicio() ? new Date(pausaReinicioAte).toISOString() : null,
     passo: ocupado ? passo : null,
     navegador: navegador.estado(),
     conta_logada: contaCache.username,
@@ -1796,6 +1819,6 @@ function status() {
 }
 
 module.exports = {
-  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, acompanharTrials, gerarMensagemTrial, segundoToqueUm, candidatosSegundoToque, varrerRespostasPerdidas, candidatosRespostasPerdidas, leadDoItem, retomadaTemplate, gerarResposta, regerarAbordagem, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
+  MODOS, obterCfg, salvarCfg, definirPiloto, status, iniciar, pausarParaReinicio, prospectar, enviarPendentes, enviarUm, monitorar, followUps, retomadas, acompanharTrials, gerarMensagemTrial, segundoToqueUm, candidatosSegundoToque, varrerRespostasPerdidas, candidatosRespostasPerdidas, leadDoItem, retomadaTemplate, gerarResposta, regerarAbordagem, comUtm, enviarTodos, aprovarTodos, estadoLote, seguirContatados, seguirUm, engajarUm, proximoAlvoEngajamento, gerarComentario, responderComentariosProprios,
   registrar, logRecente, abordagemTemplate, followupTemplate, qualificar, garantirNavegador, CATALOGO_REELS,
 };
