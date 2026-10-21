@@ -1,21 +1,8 @@
 # Decisões planejadas nas reuniões dos robôs
 
-Atualizado em 19/10/2026, 10:48. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
+Atualizado em 20/10/2026, 07:26. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
 
-## Esperando o Isaac (4)
-
-### #28 · Mostrar orçamento de exemplo durante o cadastro do teste
-
-- **Situação:** esperando o Isaac
-- **De onde veio:** debate do modelo de negócio, ideia de SKILLS
-- **Hipótese:** Se a gente exibe um custo real completo (material + energia + hora-máquina) no formulário de cadastro, antes do lead entrar em um app vazio, ele vê que a ferramenta funciona e ativa impressora + filamento para comparar — porque os 24 que já precificam vão querer validar o número deles.
-- **Por quê:** 24 leads responderam que já usam planilha ou calculadora; dos 12 testes vencidos, nenhum virou assinante e ninguém contou que faltou — indicador que o primeiro acesso vazio é rejeição ao produto.
-- **O que fazer:** Adicionar um bloco de exemplo (peça fictícia com foto, custo real, preço saindo da margem) na tela de confirmação do cadastro do teste, mostrando exatamente o que o app faz — antes de abrir o app vazio.
-- **Quem executa:** Claude Code no app (Lovable, gasta créditos)
-- **Meta:** Testes → assinaturas pagas (7 dias, %) de 0 para **5** em 14 dias
-- **Reunião:** #9 de 19/10/2026, 10:46 (reuniao-9-2026-10-19.md)
-- **Risco:** Exemplo fictício pode confundir o lead ou parecer brinquedo se não for uma peça real de makers; precisa ser credível.
-- **Supervisor:** Plano bem formulado: muda o app (tela de cadastro, funcionalidade nova do exemplo), mede taxa_assinatura em 14 dias, executa por Claude Code. Risco real (exemplo fictício confundir) é testável. Não depende de números novos nem de trabalho manual. Execução e indicador combinam.
+## Esperando o Isaac (3)
 
 ### #16 · Pedir números de uma peça antes de enviar o link do teste em réplicas com sinais de interesse
 
@@ -54,10 +41,9 @@ Atualizado em 19/10/2026, 10:48. Cada decisão saiu de uma reunião, passou pelo
 
 Nenhuma.
 
-## Feitas (0)
+## Feitas (1)
 
-Nenhuma.
-
+- **#28 Mostrar orçamento de exemplo durante o cadastro do teste** · modelo de negócio · reunião #9 · feita em 20/10/2026, 07:19
 
 ## Recusadas pelo Isaac (0)
 
