@@ -17,7 +17,7 @@
   // Robô fora do mapa (a lista é dinâmica) ganha mesa no andar da área dele.
   const ANDARES = [
     { id: 'cobertura', rotulo: 'Cobertura · estratégia e reunião', parede: '#1d2740', robos: ['rei', 'fio', 'dado', 'tele', 'gil'], esquerda: ['mapa', 'radio'], direita: ['servidor', 'funil', 'reuniao'] },
-    { id: 'estudio', rotulo: '2º andar · estúdio de conteúdo', parede: '#291f2e', robos: ['teo', 'tok', 'bia'], esquerda: ['camera', 'fundo'], direita: ['ring', 'metricas'] },
+    { id: 'estudio', rotulo: '2º andar · estúdio de conteúdo', parede: '#291f2e', robos: ['teo', 'eco', 'tok', 'bia'], esquerda: ['camera', 'fundo'], direita: ['ring', 'metricas'] },
     { id: 'escritorio', rotulo: '1º andar · relacionamento', parede: '#1c2133', robos: ['dento', 'duda', 'rui', 'jev', 'luna', 'iris', 'mel', 'lia', 'nina', 'beto', 'ze'], esquerda: ['antena', 'luneta'], direita: ['caixa', 'lab', 'mural'] },
     { id: 'terreo', rotulo: 'Térreo · recepção e copa', parede: '#23262f', robos: ['pipo', 'max'], esquerda: ['porta', 'caixas'], direita: ['placar', 'copa'] },
   ];
@@ -33,7 +33,7 @@
   const ALVO = {
     dento: 'luneta', duda: 'antena', luna: 'antena', fox: 'antena', rui: 'caixa', jev: 'caixa', mel: 'caixa', iris: 'lab',
     lia: 'mural', nina: 'mural', beto: 'mural', ze: 'mural',
-    teo: 'camera', tok: 'ring', bia: 'metricas',
+    teo: 'camera', eco: 'camera', tok: 'ring', bia: 'metricas',
     rei: 'funil', gil: 'funil', fio: 'mapa', dado: 'servidor', tele: 'radio',
     pipo: 'porta', max: 'elevador',
   };
@@ -46,7 +46,7 @@
     duda: 'dm', luna: 'dm', iris: 'dm', fox: 'dm',
     dento: 'lead', rui: 'lead', jev: 'lead', fio: 'lead', mel: 'lead',
     nina: 'engajamento', lia: 'engajamento', beto: 'engajamento', ze: 'engajamento',
-    teo: 'conteudo', tok: 'conteudo', bia: 'conteudo', pipo: 'conteudo',
+    teo: 'conteudo', eco: 'conteudo', tok: 'conteudo', bia: 'conteudo', pipo: 'conteudo',
   };
   const NOME_FILTRO = { dm: 'DMs', lead: 'Leads', engajamento: 'Engajamento', conteudo: 'Conteúdo' };
   // título do item da linha do tempo → robô que fez (pulo e balão quando algo novo chega)
@@ -64,7 +64,7 @@
     ze: ['respondendo um comentário', 'respondeu um comentário'], luna: ['retomando uma conversa', 'retomou uma conversa'],
     iris: ['acompanhando quem está no teste', 'acompanhou um teste'], mel: ['enviando um e-mail', 'enviou um e-mail'],
     fio: ['testando hashtags', 'testou hashtags'], max: ['coletando os dados da conta', 'coletou os dados'], dado: ['lendo as métricas do app', 'leu as métricas'],
-    pipo: ['publicando um post', 'publicou um post'], teo: ['gravando o vídeo do dia', 'terminou um vídeo'], tok: ['preparando um TikTok', 'preparou um TikTok'],
+    pipo: ['publicando um post', 'publicou um post'], teo: ['gravando o vídeo do dia', 'terminou um vídeo'], eco: ['ouvindo a fala da Lara', 'conferiu uma fala'], tok: ['preparando um TikTok', 'preparou um TikTok'],
     bia: ['lendo as métricas do TikTok', 'leu as métricas'], rei: ['montando o relatório', 'fechou o relatório'], tele: ['avisando pelo Telegram', 'mandou um aviso'],
     gil: ['analisando o funil', 'analisou o funil'], jev: ['entendendo uma resposta', 'entendeu uma resposta'], fox: ['fazendo follow-up', 'fez um follow-up'],
   };

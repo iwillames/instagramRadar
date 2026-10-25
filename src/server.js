@@ -891,6 +891,10 @@ rota('GET', '/api/serie-humor', ({ query }) => require('./serie_humor').placar({
 rota('POST', '/api/lara/antecipar', async ({ body }) => {
   try { return await videoDiario.anteciparLara(String((body && body.chave) || '')); } catch (e) { throw new ErroHttp(400, e.message); }
 });
+// ECO, revisor de falas da Lara (src/revisor_fala.js): dry-run {chave, video_id?|video_url?}; não agenda nem guarda nada
+rota('POST', '/api/lara/revisar', async ({ body }) => {
+  try { return await videoDiario.conferirFala({ chave: String((body && body.chave) || ''), video_id: body && body.video_id, video_url: body && body.video_url }); } catch (e) { throw new ErroHttp(400, e.message); }
+});
 rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
 // Programação semanal de carrossel (src/carrossel_semanal.js): estado, prévia de todas as peças sem gravar e preparo já
 rota('GET', '/api/carrossel-semanal', () => carrosselSemanal.estado());

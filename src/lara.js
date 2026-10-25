@@ -27,11 +27,14 @@ const HASH = '#impressao3d #impressora3d #maker #empreendedorismo';
 
 // cena = quadro inicial (gerado a partir da referência); video = o que acontece e a fala; legenda fecha com pergunta
 const EPISODIOS = [
+  // `fala` dos episódios que vieram prontos: conferida palavra por palavra na transcrição de 16/10/2026
   { chave: 'dica-mesa', titulo: 'Peça soltando da mesa', tipo: 'dica',
+    fala: 'Peça soltando da mesa? Lava a placa com detergente. A gordura do dedo é a vilã.',
     video_url: 'https://d8j0ntlcm91z4.cloudfront.net/user_3HgL5zXiLd2z2OjbGgMTBJxoAj6/hf_20261016_144050_d4f323a2-02f2-4659-9a83-081dc4a1b1b5.mp4',
     legenda: `Peça soltando da mesa no meio da impressão? Antes de culpar a impressora, lava a placa com detergente neutro e água morna. A gordura dos dedos é a vilã mais comum da primeira camada.\n\nQual truque você usa pra peça não soltar? Conta aqui 👇\n\n${HASH} #dicasimpressao3d`,
     titulo_tiktok: 'Peça soltando da mesa? Faz isso antes de culpar a impressora #impressao3d #dicas3d #maker' },
   { chave: 'faz-por-dez', titulo: 'Faz por dez?', tipo: 'preco',
+    fala: 'Faz por dez? Dez! A máquina trabalhou seis horas! Ela também precisa comer, sabia?',
     video_url: 'https://d8j0ntlcm91z4.cloudfront.net/user_3HgL5zXiLd2z2OjbGgMTBJxoAj6/hf_20261016_144433_2b57043a-f922-40cb-8890-9ae749f35511.mp4',
     legenda: `"Faz por dez?" A peça levou seis horas de máquina. Energia, desgaste e as falhas no caminho entram na conta, mesmo quando o cliente só enxerga o plástico.\n\nQual foi o desconto mais absurdo que já te pediram? 👇\n\nO WilPrintFlow calcula o custo real de cada peça: link da bio.\n\n${HASH} #precificacao`,
     titulo_tiktok: 'Faz por dez? A máquina trabalhou 6 horas 😅 marca quem já ouviu isso #impressao3d #maker #precificacao' },
@@ -81,6 +84,9 @@ const EPISODIOS = [
     legenda: `Com o WilPrintFlow aberto, ele confere suas Bambu Lab conectadas a cada 30 segundos e mostra um aviso grande quando uma impressora para no meio do trabalho (erro, pausa ou offline), com o nome do arquivo. Por enquanto vale só para Bambu Lab e só com o app aberto.\n\nQuantas horas de impressão você já perdeu sem saber que a máquina tinha parado? 👇\n\nTeste grátis de 14 dias: link da bio.\n\n${HASH} #bambulab`,
     titulo_tiktok: 'Impressora parou no meio? O aviso aparece na hora ⚠️ #bambulab #impressao3d' },
   { chave: 'cem-chaveiros-1', titulo: 'Cem chaveiros pra amanhã (cap. 1)', tipo: 'historinha',
+    // o vídeo pronto (16/10) saiu "eu tenho A impressora só": o ECO reprova e o diário gera de novo com esta cena
+    cena: 'She sits at her desk holding her phone with a big new order on the screen (screen not readable), a single 3D printer working behind her, eyes wide in comic panic.',
+    video: 'She lowers the phone, looks at the camera with wide comic eyes and says in Brazilian Portuguese: "Primeira encomenda grande: cem chaveiros pra amanhã. Detalhe: eu tenho uma impressora só." She stresses the word "uma". Music: upbeat track that stops right before "Detalhe", then a short comic sting at the end.',
     video_url: 'https://d8j0ntlcm91z4.cloudfront.net/user_3HgL5zXiLd2z2OjbGgMTBJxoAj6/hf_20261016_144433_4b0b426a-3819-4424-b772-9767a5d0951e.mp4',
     legenda: `Capítulo 1: a primeira encomenda grande chegou. Cem chaveiros pra amanhã e uma impressora só.\n\nO que você faria no lugar da Lara? 👇\n\nSegue pra ver o capítulo 2 👀\n\n${HASH} #chaveiro3d`,
     titulo_tiktok: 'Cem chaveiros pra amanhã com UMA impressora 😳 capítulo 1 #impressao3d #maker' },
@@ -148,8 +154,9 @@ const usados = () => { try { return JSON.parse(obterConfig('lara_usados') || '{}
 const prontos = () => { try { return JSON.parse(obterConfig('lara_prontos') || '{}'); } catch { return {}; } };
 function guardarPronto(chave, info) { const p = prontos(); p[chave] = { em: new Date().toISOString(), ...info }; definirConfig('lara_prontos', JSON.stringify(p)); }
 const comPronto = (e) => (e && !e.video_url && prontos()[e.chave] ? { ...e, video_url: prontos()[e.chave].video_url } : e);
-// As falas roteirizadas do episódio (o que está entre aspas depois de "Portuguese:"), para conferir com a transcrição
-const falas = (e) => [...String(e.video || '').matchAll(/Portuguese:\s*"([^"]+)"/g)].map((m) => m[1]);
+// As falas roteirizadas do episódio (o que está entre aspas depois de "Portuguese:"), para o ECO conferir com a
+// transcrição (src/revisor_fala.js); episódio que só tem o vídeo pronto traz a fala em `fala`
+const falas = (e) => { const f = [...String(e.video || '').matchAll(/Portuguese:\s*"([^"]+)"/g)].map((m) => m[1]); return f.length ? f : (e.fala ? [e.fala] : []); };
 function proximo() { const u = usados(); return comPronto(EPISODIOS.find((e) => !u[e.chave]) || null); }
 function marcarUsado(chave, info = {}) { const u = usados(); u[chave] = { em: new Date().toISOString(), ...info }; definirConfig('lara_usados', JSON.stringify(u)); }
 function fila() { const u = usados(); return EPISODIOS.map((e) => ({ chave: e.chave, titulo: e.titulo, tipo: e.tipo, pronto: Boolean(comPronto(e).video_url), usado: u[e.chave] || null })); }

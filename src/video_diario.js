@@ -12,11 +12,13 @@ const { db, agora, obterConfig, definirConfig } = require('./db');
 const orcamento = require('./orcamento');
 const serie = require('./serie_humor');
 const lara = require('./lara');
+const revisor = require('./revisor_fala');
 
 let d = null; // dependências injetadas pelo servidor
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const hojeLocal = () => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const diaLocal = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+const hojeLocal = () => diaLocal(new Date());
 const hm = (s) => { const [h, m] = String(s || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 const minutosAgora = () => { const x = new Date(); return x.getHours() * 60 + x.getMinutes(); };
 const log = (nivel, texto) => { try { d.agente.registrar(nivel, 'video_diario', texto); } catch { console.log('[video_diario]', texto); } };
@@ -57,6 +59,8 @@ async function executar({ forcar = false } = {}) {
   const hoje = hojeLocal();
   if (emExecucao) return { pulado: 'já em execução' };
   if (obterConfig('video_diario_ultimo') === hoje) return { pulado: 'vídeo de hoje já foi feito' };
+  // vídeo da Lara segurado pelo ECO e liberado depois pelo Isaac pode já ocupar o horário de hoje (agendarLara)
+  if (obterConfig(`video_diario_pub_${hoje}`)) return { pulado: 'já há vídeo diário agendado para hoje' };
   const chaveTent = `video_diario_tentativas_${hoje}`;
   const tentativas = Number(obterConfig(chaveTent) || 0);
   if (!forcar) {
@@ -158,54 +162,129 @@ ${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
   } finally { emExecucao = false; }
 }
 
-// Episódio da Lara Layer (src/lara.js). Episódio já gerado e aprovado entra pronto, sem crédito; os outros saem
-// do quadro feito a partir da referência dela (mantém o rosto) e do Wan 2.7. Daí em diante é o mesmo caminho do
-// diário: agenda o Instagram no horário fixo, prévia no Telegram com botão de cancelar, TikTok manual depois.
+// Episódio da Lara Layer (src/lara.js). Episódio já gerado entra pronto, sem crédito; os outros saem do quadro feito
+// a partir da referência dela (mantém o rosto) e do Wan 2.7. Antes de agendar, o ECO (src/revisor_fala.js) confere
+// a fala contra o roteiro (24/10/2026, pedido do Isaac: "só publique após essa verificação"): reprovou → gera de novo
+// UMA vez; reprovou outra vez (ou não deu para conferir) → nada é agendado e o Isaac decide no Telegram.
+// Aprovado: o mesmo caminho de antes (agenda no horário fixo, prévia com botão de cancelar, TikTok manual depois).
+const CUSTO_LARA = 13; // Wan 2.7 de 8 s (12) + quadro (0,25)
+const NOVAS_TENTATIVAS = 1;
+const logEco = (nivel, texto) => { try { d.agente.registrar(nivel, 'revisor_fala', texto); } catch { console.log('[revisor_fala]', texto); } };
+
 async function executarLara(ep, cfg, hoje) {
   if (!d.hfMcp.conectado()) throw new Error('Higgsfield (MCP) desconectada');
+  const marcarDia = () => { definirConfig('video_diario_ultimo', hoje); definirConfig('video_diario_ultimo_tipo', 'lara'); };
   let videoId;
   if (ep.video_url) {
     const r = db.prepare(`INSERT INTO videos(tema, prompt_imagem, prompt_video, modelo, imagem_url, video_url, status, etapa, criado_em, atualizado_em)
       VALUES(?,?,?,?,?,?,'PRONTO',NULL,?,?)`).run(`Lara · ${ep.titulo}`, null, null, 'wan2_7 (MCP)', lara.IMAGEM_URL, ep.video_url, agora(), agora());
     videoId = Number(r.lastInsertRowid);
-    definirConfig('video_diario_ultimo', hoje);
-    definirConfig('video_diario_ultimo_tipo', 'lara');
-    log('info', `Lara Layer: episódio "${ep.titulo}" (já gerado e aprovado; sem crédito)`);
+    marcarDia();
+    log('info', `Lara Layer: episódio "${ep.titulo}" (já gerado; sem crédito)`);
   } else {
-    const custo = 13; // Wan 2.7 de 8 s (12) + quadro (0,25)
-    const orc = await orcamento.checar(d.hfMcp, custo, { ehDiario: true });
-    if (!orc.ok) { log('aviso', `Lara adiada pelo orçamento: ${orc.motivo}`); avisar(`💳 <b>Vídeo diário (Lara) adiado</b>
-${esc(orc.motivo)}`); return { pulado: `orçamento: ${orc.motivo}` }; }
-    // a partir daqui gasta crédito: marca o dia para nunca gerar dois
-    definirConfig('video_diario_ultimo', hoje);
-    definirConfig('video_diario_ultimo_tipo', 'lara');
-    log('info', `Lara Layer: gerando "${ep.titulo}" (~${custo} créditos)`);
-    avisar(`🎬 <b>Vídeo diário</b> começou
-Lara Layer: <b>${esc(ep.titulo)}</b> · ~${custo} créditos`);
-    videoId = d.criarVideo({ tema: `Lara · ${ep.titulo}`, prompt_imagem: lara.promptImagem(ep), prompt_video: lara.promptVideo(ep), modelo: lara.MODELO, semIa: true, referencias: [lara.REFERENCIA] });
-    const inicio = Date.now(); let v = null;
-    while (Date.now() - inicio < 35 * 60000) {
-      await dormir(20000);
-      v = d.obterVideo(videoId);
-      if (v && v.status !== 'GERANDO') break;
-    }
-    orcamento.registrarGasto(custo);
-    if (!v || v.status !== 'PRONTO') throw new Error(`vídeo da Lara #${videoId} não ficou pronto (${v ? `${v.status}: ${v.erro || ''}` : 'tempo esgotado'})`);
+    // a partir do orçamento aprovado gasta crédito: marca o dia para nunca gerar dois
+    const g = await gerarLara(ep, { ehDiario: true, antesDeGastar: () => {
+      marcarDia();
+      log('info', `Lara Layer: gerando "${ep.titulo}" (~${CUSTO_LARA} créditos)`);
+      avisar(`🎬 <b>Vídeo diário</b> começou\nLara Layer: <b>${esc(ep.titulo)}</b> · ~${CUSTO_LARA} créditos`);
+    } });
+    if (g.pulado) { log('aviso', `Lara adiada pelo orçamento: ${g.pulado}`); avisar(`💳 <b>Vídeo diário (Lara) adiado</b>\n${esc(g.pulado)}`); return { pulado: `orçamento: ${g.pulado}` }; }
+    videoId = g.videoId;
   }
+  let revisao = await revisarLara(ep, videoId);
+  for (let n = 1; !revisao.aprovado && revisao.conferido && n <= NOVAS_TENTATIVAS && ep.cena && ep.video; n++) {
+    logEco('aviso', `Reprovei a fala de "${ep.titulo}" (vídeo #${videoId}): ${revisao.problemas.join('; ')}. Gerando de novo.`);
+    let g;
+    try { g = await gerarLara(ep, { ehDiario: true }); } catch (e) { logEco('erro', `A nova tentativa de "${ep.titulo}" falhou: ${e.message}`); break; }
+    if (g.pulado) { logEco('aviso', `Sem crédito para gerar "${ep.titulo}" de novo: ${g.pulado}`); break; }
+    videoId = g.videoId;
+    revisao = await revisarLara(ep, videoId);
+  }
+  if (!revisao.aprovado) return segurarLara(ep, videoId, revisao, hoje);
+  return agendarLara(ep, videoId, cfg, { revisao });
+}
+
+// Gera um episódio (quadro com a referência dela + Wan 2.7) e espera ficar pronto; { pulado } se o orçamento barrar
+async function gerarLara(ep, { ehDiario = false, antesDeGastar = null } = {}) {
+  const orc = await orcamento.checar(d.hfMcp, CUSTO_LARA, { ehDiario });
+  if (!orc.ok) return { pulado: orc.motivo };
+  if (antesDeGastar) antesDeGastar();
+  const videoId = d.criarVideo({ tema: `Lara · ${ep.titulo}`, prompt_imagem: lara.promptImagem(ep), prompt_video: lara.promptVideo(ep), modelo: lara.MODELO, semIa: true, referencias: [lara.REFERENCIA] });
+  const inicio = Date.now(); let v = null;
+  while (Date.now() - inicio < 35 * 60000) {
+    await dormir(20000);
+    v = d.obterVideo(videoId);
+    if (v && v.status !== 'GERANDO') break;
+  }
+  orcamento.registrarGasto(CUSTO_LARA);
+  if (!v || v.status !== 'PRONTO') throw new Error(`vídeo da Lara #${videoId} não ficou pronto (${v ? `${v.status}: ${v.erro || ''}` : 'tempo esgotado'})`);
+  return { videoId };
+}
+
+// Confere a fala e guarda o laudo (os 40 últimos, por vídeo) para o painel e para os botões do Telegram
+const revisoes = () => { try { return JSON.parse(obterConfig('lara_revisoes') || '{}'); } catch { return {}; } };
+async function revisarLara(ep, videoId) {
+  const v = d.obterVideo(videoId);
+  const r = await revisor.revisar(lara.falas(ep), v && v.video_url);
+  const todas = revisoes();
+  todas[videoId] = { chave: ep.chave, em: agora(), aprovado: r.aprovado, conferido: r.conferido, problemas: r.problemas, avisos: r.avisos, disse: r.disse };
+  definirConfig('lara_revisoes', JSON.stringify(Object.fromEntries(Object.entries(todas).slice(-40))));
+  if (r.aprovado) logEco('info', `Fala de "${ep.titulo}" conferida (vídeo #${videoId}): “${r.disse}”${r.avisos.length ? ` · ${r.avisos.join('; ')}` : ''}`);
+  else logEco(r.conferido ? 'aviso' : 'erro', `Fala de "${ep.titulo}" reprovada (vídeo #${videoId}): ${r.problemas.join('; ')}${r.disse ? ` · ela disse “${r.disse}”` : ''}`);
+  return r;
+}
+
+// Reprovado: nada é agendado. O episódio sai da fila (não gasta de novo amanhã) e o Isaac decide pelos botões.
+async function segurarLara(ep, videoId, r, dia) {
+  lara.marcarUsado(ep.chave, { dia, video_id: videoId, revisao: 'SEGURADO' });
+  definirConfig(`lara_segurado_${videoId}`, JSON.stringify({ chave: ep.chave, dia }));
+  log('aviso', `Lara Layer: "${ep.titulo}" (vídeo #${videoId}) segurado pelo ECO; nada agendado`);
+  const texto = `🎙 <b>ECO segurou o vídeo da Lara</b> · ${esc(ep.titulo)}
+${r.conferido ? 'A fala não bateu com o roteiro' : 'Não consegui conferir a fala'}, então <b>nada foi agendado</b>.
+
+Roteiro: “${esc(r.esperado)}”
+Ela disse: “${esc(r.disse || '—')}”
+${r.problemas.slice(0, 4).map((p) => `• ${esc(p)}`).join('\n')}`;
+  const botoes = [[{ text: '✅ Publicar mesmo assim', callback_data: `lfpub:${videoId}` }]];
+  if (ep.cena && ep.video) botoes.push([{ text: `🔁 Gerar de novo (~${CUSTO_LARA} créditos)`, callback_data: `lfnova:${videoId}` }]);
+  botoes.push([{ text: '⏭ Pular este episódio', callback_data: `lfpula:${videoId}` }]);
+  const v = d.obterVideo(videoId);
+  if (v && v.video_url) { try { await d.telegram.enviarMidia('video', v.video_url, texto.slice(0, 1000), { botoes }); } catch { /* opcional */ } }
+  else avisar(texto, { botoes });
+  return { segurado: true, lara: ep.chave, video: videoId, problemas: r.problemas };
+}
+
+// Próximo horário do diário sem outro vídeo diário marcado (hoje, se o dia ainda não tem; senão o dia seguinte livre)
+function horarioLivre(cfg) {
+  for (let k = 0; k < 7; k++) {
+    const x = new Date(Date.now() + k * 86400000);
+    const dia = diaLocal(x);
+    if (obterConfig(`video_diario_pub_${dia}`)) continue;
+    if (k === 0) return { dia, quando: horarioPublicacao(cfg) };
+    const min = hm(cfg.video_diario_publicar); x.setHours(Math.floor(min / 60), min % 60, 0, 0);
+    return { dia, quando: x };
+  }
+  throw new Error('os próximos 7 dias já têm vídeo diário agendado');
+}
+
+async function agendarLara(ep, videoId, cfg, { revisao = null } = {}) {
   const video = d.obterVideo(videoId);
-  const quando = horarioPublicacao(cfg);
+  const { dia, quando } = horarioLivre(cfg);
   const pub = await d.publicarReelNosDois(videoId, { legenda: ep.legenda, titulo_tiktok: ep.titulo_tiktok, agendar_para: quando.toISOString(), publicar_agora: false });
   db.prepare('UPDATE publicacoes SET tiktok_titulo=? WHERE id=?').run(ep.titulo_tiktok, pub.id);
-  definirConfig(`video_diario_pub_${hoje}`, String(pub.id));
-  lara.marcarUsado(ep.chave, { dia: hoje, video_id: videoId, pub_id: pub.id });
+  definirConfig(`video_diario_pub_${dia}`, String(pub.id));
+  lara.marcarUsado(ep.chave, { dia, video_id: videoId, pub_id: pub.id, revisao: revisao ? 'APROVADO' : 'LIBERADO_PELO_ISAAC' });
+  const quandoTxt = dia === hojeLocal() ? `às <b>${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b>` : `em <b>${quando.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</b>`;
   log('info', `Lara Layer #${videoId} pronta e agendada (publicação #${pub.id}) para ${quando.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} no Instagram; TikTok em seguida`);
   const restam = lara.fila().filter((e) => !e.usado).length;
+  const eco = revisao ? `🎙 ECO conferiu a fala: “${esc(revisao.disse)}”${revisao.avisos.length ? ` (${esc(revisao.avisos.join('; '))})` : ''}` : '🎙 Liberado por você sem a aprovação do ECO.';
   const previa = `🎬 <b>Vídeo diário pronto · Lara Layer</b> · ${esc(ep.titulo)}
-Sai às <b>${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> no Instagram e em seguida no TikTok.
+Sai ${quandoTxt} no Instagram e em seguida no TikTok.
+${eco}
 Fila da Lara: ${restam} episódio(s) depois deste${restam <= 2 ? ' ⚠️ hora de escrever os próximos' : ''}.
 
-${esc(String(ep.legenda).slice(0, 560))}`;
-  try { await d.telegram.enviarMidia('video', video.video_url, previa.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar a publicação de hoje', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
+${esc(String(ep.legenda).slice(0, 480))}`;
+  try { await d.telegram.enviarMidia('video', video.video_url, previa.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar esta publicação', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
   return { ok: true, lara: ep.chave, video: videoId, publicacao: pub.id, horario: quando.toISOString() };
 }
 
@@ -241,7 +320,9 @@ function estado() {
     campeao: temaCampeao(),
     serie: { proximo: serie.proximo(), fila: serie.fila() },
     lara: { ligada: Number(cfg.video_diario_lara) === 1, so_ela: Number(cfg.video_diario_lara) === 1 && Number(cfg.video_diario_so_lara) === 1,
-      vez_dela: Number(cfg.video_diario_lara) === 1 && (Number(cfg.video_diario_so_lara) === 1 || obterConfig('video_diario_ultimo_tipo') !== 'lara'), proximo: lara.proximo(), fila: lara.fila() },
+      vez_dela: Number(cfg.video_diario_lara) === 1 && (Number(cfg.video_diario_so_lara) === 1 || obterConfig('video_diario_ultimo_tipo') !== 'lara'), proximo: lara.proximo(), fila: lara.fila(),
+      revisoes: Object.entries(revisoes()).slice(-10).reverse().map(([video, r]) => ({ video: Number(video), ...r })) },
+    revisor: revisor.estado(),
   };
 }
 
@@ -291,6 +372,48 @@ function registrarTelegram() {
       executar({ forcar: true }).then((r) => { if (r && r.erro) tg.enviar(`⚠️ Vídeo diário falhou: ${esc(r.erro)}`, { chatId }); });
     }, { chatId, rotulo: 'Gerar agora' });
   }, { ajuda: 'gera já o vídeo diário (com confirmação)', secao: 'Criar conteúdo' });
+
+  // Botões do vídeo da Lara segurado pelo ECO (segurarLara). Cada vídeo segurado vale uma decisão só.
+  const segurado = (videoId) => { try { return JSON.parse(obterConfig(`lara_segurado_${videoId}`) || 'null'); } catch { return null; } };
+  const decidir = (fn) => async ({ chatId, valor }) => {
+    const id = Number(valor);
+    const s = segurado(id);
+    const ep = s && lara.EPISODIOS.find((e) => e.chave === s.chave);
+    if (!ep) return tg.enviar('Esse vídeo da Lara não está mais segurado (já foi decidido).', { chatId });
+    return fn({ chatId, id, s, ep });
+  };
+  tg.registrarCallback('lfpub', decidir(async ({ chatId, id, s, ep }) => {
+    definirConfig(`lara_segurado_${id}`, null);
+    logEco('info', `O Isaac liberou "${ep.titulo}" (vídeo #${id}) sem a aprovação do ECO`);
+    let r;
+    try { r = await agendarLara(ep, id, d.agente.obterCfg()); } catch (e) { definirConfig(`lara_segurado_${id}`, JSON.stringify(s)); throw e; }
+    return tg.enviar(`✅ "${esc(ep.titulo)}" liberado: publicação #${r.publicacao} agendada (a prévia com o botão de cancelar veio acima).`, { chatId });
+  }));
+  tg.registrarCallback('lfpula', decidir(async ({ chatId, id, s, ep }) => {
+    definirConfig(`lara_segurado_${id}`, null);
+    lara.marcarUsado(ep.chave, { dia: s.dia, video_id: id, revisao: 'PULADO' });
+    logEco('info', `O Isaac pulou "${ep.titulo}" (vídeo #${id})`);
+    return tg.enviar(`⏭ "${esc(ep.titulo)}" pulado. O próximo vídeo diário segue com o episódio seguinte da fila.`, { chatId });
+  }));
+  let refazendo = false;
+  tg.registrarCallback('lfnova', decidir(async ({ chatId, id, s, ep }) => {
+    if (!ep.cena || !ep.video) return tg.enviar(`"${esc(ep.titulo)}" não tem roteiro de cena para gerar de novo: publique mesmo assim ou pule.`, { chatId });
+    if (refazendo) return tg.enviar('Já estou gerando outro vídeo da Lara; espere o resultado.', { chatId });
+    definirConfig(`lara_segurado_${id}`, null);
+    refazendo = true;
+    (async () => {
+      const g = await gerarLara(ep);
+      if (g.pulado) { definirConfig(`lara_segurado_${id}`, JSON.stringify(s)); return tg.enviar(`💳 Não gerei de novo: ${esc(g.pulado)}. O vídeo #${id} continua segurado (os botões dele seguem valendo).`, { chatId }); }
+      const revisao = await revisarLara(ep, g.videoId);
+      if (revisao.aprovado) return agendarLara(ep, g.videoId, d.agente.obterCfg(), { revisao });
+      return segurarLara(ep, g.videoId, revisao, s.dia);
+    })().catch((e) => {
+      definirConfig(`lara_segurado_${id}`, JSON.stringify(s));
+      logEco('erro', `Gerar de novo "${ep.titulo}" falhou: ${e.message}`);
+      tg.enviar(`⚠️ Gerar de novo falhou: ${esc(e.message)}. O vídeo #${id} continua segurado.`, { chatId });
+    }).finally(() => { refazendo = false; });
+    return tg.enviar(`🔁 Gerando "${esc(ep.titulo)}" de novo (~${CUSTO_LARA} créditos). O ECO confere a fala e te mando o resultado.`, { chatId });
+  }));
 }
 
 function iniciar(deps) {
@@ -327,12 +450,27 @@ async function anteciparLara(chave) {
       avisar(`⚠️ <b>Lara Layer</b>: o episódio "${esc(ep.titulo)}" não ficou pronto (${esc(v ? v.erro || v.status : 'tempo esgotado')}).`);
       return;
     }
-    lara.guardarPronto(chave, { video_url: v.video_url, video_id: videoId });
-    log('info', `Lara Layer: "${ep.titulo}" pronto e guardado para o dia dele (vídeo #${videoId})`);
-    const fala = lara.falas(ep).map((f) => `“${esc(f)}”`).join(' / ');
-    try { await d.telegram.enviarMidia('video', v.video_url, `🎬 <b>Lara Layer · episódio antecipado</b>\n${esc(ep.titulo)}\n\nFala do roteiro: ${fala}\n\nConfere a fala com o som ligado. Ele fica guardado para o dia dele; nada foi publicado.`.slice(0, 1000)); } catch { /* opcional */ }
+    // ECO confere já aqui: vídeo reprovado não é guardado (no dia dele o diário gera de novo e confere outra vez)
+    const r = await revisarLara(ep, videoId);
+    if (r.aprovado) {
+      lara.guardarPronto(chave, { video_url: v.video_url, video_id: videoId });
+      log('info', `Lara Layer: "${ep.titulo}" pronto e guardado para o dia dele (vídeo #${videoId})`);
+    } else log('aviso', `Lara Layer: "${ep.titulo}" antecipado reprovado pelo ECO; não guardei (vídeo #${videoId})`);
+    const laudo = r.aprovado
+      ? `🎙 ECO conferiu a fala: “${esc(r.disse)}”${r.avisos.length ? ` (${esc(r.avisos.join('; '))})` : ''}\n\nFica guardado para o dia dele; nada foi publicado. O sotaque o ECO não mede: confere com o som ligado.`
+      : `🎙 <b>ECO reprovou a fala</b>\nRoteiro: “${esc(r.esperado)}”\nEla disse: “${esc(r.disse || '—')}”\n${r.problemas.slice(0, 4).map((p) => `• ${esc(p)}`).join('\n')}\n\nNão guardei: no dia dele o diário gera de novo e o ECO confere outra vez.`;
+    try { await d.telegram.enviarMidia('video', v.video_url, `🎬 <b>Lara Layer · episódio antecipado</b>\n${esc(ep.titulo)}\n\n${laudo}`.slice(0, 1000)); } catch { /* opcional */ }
   })().catch((e) => log('erro', `Lara Layer antecipada: ${e.message}`)).finally(() => { antecipando = null; });
   return { ok: true, chave, video: videoId, custo };
 }
 
-module.exports = { iniciar, executar, estado, temaCampeao, anteciparLara };
+// Dry-run do ECO (POST /api/lara/revisar): confere a fala de um vídeo contra o roteiro do episódio, sem agendar nem guardar
+async function conferirFala({ chave, video_id, video_url } = {}) {
+  const ep = lara.EPISODIOS.find((e) => e.chave === chave);
+  if (!ep) throw new Error(`episódio "${chave}" não existe`);
+  const pronto = lara.prontos()[chave];
+  const url = video_url || (video_id ? (d.obterVideo(video_id) || {}).video_url : null) || (pronto && pronto.video_url) || ep.video_url || null;
+  return { chave, video_url: url, ...(await revisor.revisar(lara.falas(ep), url)) };
+}
+
+module.exports = { iniciar, executar, estado, temaCampeao, anteciparLara, conferirFala };

@@ -15,3 +15,6 @@ relatorios/criativos/*.png
 
 # Sessão local do Claude
 .claude/settings.local.json
+
+# Cache do Python (src/transcrever_fala.py)
+__pycache__/

@@ -30,6 +30,8 @@ const FICHAS = [
   { id: 'mel', nome: 'MEL', cargo: 'E-mails de quem está no teste (roda no app)', area: 'bastidores', cor: '#4ade80', ciclos: [], icone: '📧' },
   { id: 'pipo', nome: 'PIPO', cargo: 'Publica posts agendados', area: 'bastidores', cor: '#f2d330', ciclos: [], icone: '📤' },
   { id: 'teo', nome: 'TEO', cargo: 'Vídeo diário', area: 'bastidores', cor: '#f2d330', ciclos: ['video_diario', 'grafo'], icone: '🎬' },
+  // ECO (24/10/2026): ouve a fala da Lara e só deixa agendar o que bate com o roteiro (src/revisor_fala.js)
+  { id: 'eco', nome: 'ECO', cargo: 'Revisor de falas da Lara', area: 'bastidores', cor: '#f2d330', ciclos: ['revisor_fala'], icone: '🎙️' },
   { id: 'tok', nome: 'TOK', cargo: 'TikTok Negócio', area: 'bastidores', cor: '#f2d330', ciclos: ['tiktok_negocio'], icone: '🎯' },
   { id: 'bia', nome: 'BIA', cargo: 'Métricas do TikTok', area: 'bastidores', cor: '#f2d330', ciclos: ['tiktok'], icone: '🎵' },
   { id: 'gil', nome: 'GIL', cargo: 'Analista do funil (onde vaza)', area: 'bastidores', cor: '#a78bfa', ciclos: ['gil'], icone: '🔬' },
@@ -104,6 +106,13 @@ function listar(status, extras = {}) {
     })(),
     pipo: { ligado: true, hoje: `${n("SELECT COUNT(*) n FROM publicacoes WHERE status='AGENDADO'")} agendado(s)`, proximo: 'confere a cada minuto' },
     teo: { ligado: Boolean(vd.ligado), trabalhando: Boolean(vd.em_execucao), hoje: vd.feito_hoje ? 'vídeo de hoje pronto' : 'ainda não gerou hoje', proximo: `gera ${vd.hora_geracao || '18:30'} · publica ${vd.hora_publicacao || '19:30'}` },
+    eco: (() => {
+      const rv = (vd.lara && vd.lara.revisoes) || [];
+      const hoje = rv.filter((r) => r.em >= ini);
+      return { ligado: Boolean(vd.lara && vd.lara.ligada), trabalhando: Boolean(vd.revisor && vd.revisor.revisando),
+        hoje: hoje.length ? `${hoje.filter((r) => r.aprovado).length} aprovada(s) · ${hoje.filter((r) => !r.aprovado).length} segurada(s) hoje` : (rv[0] ? `última: ${rv[0].aprovado ? 'aprovada' : 'segurada'} ${diaHora(rv[0].em)}` : 'nenhuma fala conferida ainda'),
+        proximo: 'confere cada vídeo da Lara antes de agendar' };
+    })(),
     tok: { ligado: Boolean(tn.ligado), trabalhando: Boolean(tn.em_execucao), hoje: tn.feito_hoje ? 'feito hoje' : (tn.slot_hoje ? `hoje ${tn.slot_hoje.publicar}` : 'sem vídeo hoje'), proximo: 'ter e qui 12:30 · sáb 11:00' },
     bia: { ligado: true, hoje: '1 leitura por dia', proximo: '18:05' },
     gil: (() => {
