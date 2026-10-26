@@ -22,7 +22,9 @@ const PRONUNCIA = 'When she says the brand name "WilPrintFlow", pronounce it in 
 const FALA = 'She speaks natural Brazilian Portuguese with a Brazilian accent (from Brazil, never European Portuguese), at a relaxed conversational pace, and says EXACTLY the quoted words, without adding, skipping or changing any word.';
 // Luz (17/10/2026, o Isaac achou os vídeos escuros): sempre claro, mesmo em cena de noite (as luzes do estúdio acesas)
 const LUZ = 'Bright, evenly lit, colorful image: soft natural daylight with white walls; if the scene happens at night, the studio lights are fully on. Never a dark, dim or moody image.';
-const FINAL = `Handheld creator-style framing. ${LUZ} Voice clear and in front of the music. No text on screen, no subtitles, no logos.`;
+// Música (25/10/2026): o Wan 2.7 ignorava o "Music: ..." e os vídeos saíam sem emoção; agora a voz sai limpa e a música
+// entra na edição (src/musica_lara.js). O "Music: ..." dos episódios fica como intenção e sai do prompt em promptVideo.
+const FINAL = `Handheld creator-style framing. ${LUZ} No background music: only her clear voice and quiet room sound. No text on screen, no subtitles, no logos.`;
 const HASH = '#impressao3d #impressora3d #maker #empreendedorismo';
 
 // cena = quadro inicial (gerado a partir da referência); video = o que acontece e a fala; legenda fecha com pergunta
@@ -146,7 +148,7 @@ function promptImagem(ep) {
   return `Photorealistic vertical smartphone video still of ${QUEM}, in ${ESTUDIO}. ${ep.cena} ${LUZ} Expressive, charismatic creator energy, waist-up. No logos, no brand names, no readable text.`;
 }
 function promptVideo(ep) {
-  return `Vertical realistic smartphone video. Character: ${QUEM}. Setting: ${ESTUDIO}. ${ep.video} ${FALA} ${FINAL}`;
+  return `Vertical realistic smartphone video. Character: ${QUEM}. Setting: ${ESTUDIO}. ${ep.video.replace(/\s*Music:[^.]*\./g, '')} ${FALA} ${FINAL}`;
 }
 
 const usados = () => { try { return JSON.parse(obterConfig('lara_usados') || '{}'); } catch { return {}; } };

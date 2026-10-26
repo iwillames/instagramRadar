@@ -16,11 +16,11 @@
 // ============================================================
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile, execFileSync } = require('node:child_process');
 const { db, agora, obterConfig, definirConfig } = require('./db');
 const config = require('./config');
 const lara = require('./lara');
 const ig = require('./instagram_api');
+const { rodarFfmpeg, sondar, baixar } = require('./ffmpeg');
 
 // Três aberturas por episódio, só com o que o episódio já diz (nada de fato novo do produto). Sem emoji: a fonte não tem.
 // Até ~18 caracteres por linha; '\n' força a quebra.
@@ -83,31 +83,6 @@ function diaDoTeste(c, dt = new Date()) {
   return n >= 0 && n < c.dias ? n : null;
 }
 
-// ---------------- ffmpeg ----------------
-let ffmpegCache = null;
-function caminhoFfmpeg() {
-  if (ffmpegCache) return ffmpegCache;
-  const c = obterConfig('ffmpeg') || process.env.FFMPEG;
-  if (c && fs.existsSync(c)) return (ffmpegCache = c);
-  // o mesmo binário que já usamos para extrair o áudio das falas (pacote Python imageio-ffmpeg)
-  try {
-    const p = execFileSync('python', ['-c', 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())'], { encoding: 'utf8', timeout: 20000 }).trim();
-    if (p && fs.existsSync(p)) return (ffmpegCache = p);
-  } catch { /* cai no erro abaixo */ }
-  throw new Error('ffmpeg não encontrado (instale o pacote Python imageio-ffmpeg ou grave o caminho na config "ffmpeg").');
-}
-// sondagem: "ffmpeg -i arquivo" sem saída termina com código 1 de propósito; aí o erro não conta
-function rodarFfmpeg(args, cwd, { sondagem = false } = {}) {
-  return new Promise((ok, falha) => execFile(caminhoFfmpeg(), ['-hide_banner', ...args], { cwd, timeout: 180000, maxBuffer: 8 * 1024 * 1024 },
-    (e, stdout, stderr) => (e && !(sondagem && e.code === 1) ? falha(new Error(`ffmpeg: ${String(stderr || e.message).trim().split('\n').pop()}`)) : ok({ stderr: String(stderr || '') }))));
-}
-async function sondar(arquivo, cwd) {
-  const { stderr } = await rodarFfmpeg(['-i', arquivo], cwd, { sondagem: true });
-  const m = stderr.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
-  const v = stderr.match(/Video:.*?(\d{3,4})x(\d{3,4})/);
-  return { duracao: m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null, largura: v ? Number(v[1]) : null, altura: v ? Number(v[2]) : null, audio: /Audio:/.test(stderr) };
-}
-
 // Linhas do gancho: respeita '\n'; senão quebra por palavra em até 18 caracteres
 function linhas(gancho) {
   if (gancho.includes('\n')) return gancho.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -127,14 +102,6 @@ function conferirGancho(gancho) {
   if (ls.some((l) => l.length > 22)) erros.push('linha com mais de 22 caracteres');
   if (/\p{Extended_Pictographic}/u.test(gancho)) erros.push('emoji (a fonte não desenha)');
   return erros;
-}
-
-async function baixar(url, destino) {
-  if (fs.existsSync(destino) && fs.statSync(destino).size > 100000) return destino;
-  const r = await fetch(url, { signal: AbortSignal.timeout(120000) });
-  if (!r.ok) throw new Error(`baixar vídeo: HTTP ${r.status}`);
-  fs.writeFileSync(destino, Buffer.from(await r.arrayBuffer()));
-  return destino;
 }
 
 // Desenha o gancho nos primeiros 3 s (faixa laranja, texto branco, meio-baixo do quadro: fora do rosto e da

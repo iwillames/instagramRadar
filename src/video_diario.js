@@ -13,6 +13,7 @@ const orcamento = require('./orcamento');
 const serie = require('./serie_humor');
 const lara = require('./lara');
 const revisor = require('./revisor_fala');
+const musicaLara = require('./musica_lara');
 
 let d = null; // dependências injetadas pelo servidor
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -270,22 +271,28 @@ function horarioLivre(cfg) {
 async function agendarLara(ep, videoId, cfg, { revisao = null } = {}) {
   const video = d.obterVideo(videoId);
   const { dia, quando } = horarioLivre(cfg);
+  // Música de fundo (25/10/2026): a publicação leva o vídeo com música; o registro do vídeo guarda o original (o do ECO).
+  // Com a fala aprovada, o ECO confere de novo com a música; falhou qualquer coisa → sai sem música, com aviso.
+  const musica = await musicaLara.comMusica({ videoUrl: video.video_url, nome: `video-${videoId}`, falas: revisao ? lara.falas(ep) : null, hfMcp: d.hfMcp });
+  if (musica.erro) log('aviso', `Lara #${videoId} sai sem música: ${musica.erro}`);
   const pub = await d.publicarReelNosDois(videoId, { legenda: ep.legenda, titulo_tiktok: ep.titulo_tiktok, agendar_para: quando.toISOString(), publicar_agora: false });
   db.prepare('UPDATE publicacoes SET tiktok_titulo=? WHERE id=?').run(ep.titulo_tiktok, pub.id);
+  if (musica.url) db.prepare('UPDATE publicacoes SET video_url=?, atualizado_em=? WHERE id=?').run(musica.url, agora(), pub.id);
   definirConfig(`video_diario_pub_${dia}`, String(pub.id));
   lara.marcarUsado(ep.chave, { dia, video_id: videoId, pub_id: pub.id, revisao: revisao ? 'APROVADO' : 'LIBERADO_PELO_ISAAC' });
   const quandoTxt = dia === hojeLocal() ? `às <b>${quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b>` : `em <b>${quando.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</b>`;
   log('info', `Lara Layer #${videoId} pronta e agendada (publicação #${pub.id}) para ${quando.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} no Instagram; TikTok em seguida`);
   const restam = lara.fila().filter((e) => !e.usado).length;
   const eco = revisao ? `🎙 ECO conferiu a fala: “${esc(revisao.disse)}”${revisao.avisos.length ? ` (${esc(revisao.avisos.join('; '))})` : ''}` : '🎙 Liberado por você sem a aprovação do ECO.';
+  const som = musica.url ? `🎵 Música de fundo: ${esc(musica.trilha)}` : musica.erro ? `🎵 Saiu sem música: ${esc(musica.erro)}` : '';
   const previa = `🎬 <b>Vídeo diário pronto · Lara Layer</b> · ${esc(ep.titulo)}
 Sai ${quandoTxt} no Instagram e em seguida no TikTok.
-${eco}
+${eco}${som ? `\n${som}` : ''}
 Fila da Lara: ${restam} episódio(s) depois deste${restam <= 2 ? ' ⚠️ hora de escrever os próximos' : ''}.
 
 ${esc(String(ep.legenda).slice(0, 480))}`;
-  try { await d.telegram.enviarMidia('video', video.video_url, previa.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar esta publicação', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
-  return { ok: true, lara: ep.chave, video: videoId, publicacao: pub.id, horario: quando.toISOString() };
+  try { await d.telegram.enviarMidia('video', musica.url || video.video_url, previa.slice(0, 1000), { botoes: [[{ text: '✖️ Cancelar esta publicação', callback_data: `descartar:${pub.id}` }]] }); } catch { /* opcional */ }
+  return { ok: true, lara: ep.chave, video: videoId, publicacao: pub.id, horario: quando.toISOString(), musica: musica.trilha || null };
 }
 
 // Depois que o Instagram publica o vídeo diário, leva ao TikTok e confirma os dois links
@@ -321,7 +328,7 @@ function estado() {
     serie: { proximo: serie.proximo(), fila: serie.fila() },
     lara: { ligada: Number(cfg.video_diario_lara) === 1, so_ela: Number(cfg.video_diario_lara) === 1 && Number(cfg.video_diario_so_lara) === 1,
       vez_dela: Number(cfg.video_diario_lara) === 1 && (Number(cfg.video_diario_so_lara) === 1 || obterConfig('video_diario_ultimo_tipo') !== 'lara'), proximo: lara.proximo(), fila: lara.fila(),
-      revisoes: Object.entries(revisoes()).slice(-10).reverse().map(([video, r]) => ({ video: Number(video), ...r })) },
+      revisoes: Object.entries(revisoes()).slice(-10).reverse().map(([video, r]) => ({ video: Number(video), ...r })), musica: musicaLara.estado() },
     revisor: revisor.estado(),
   };
 }
@@ -472,5 +479,15 @@ async function conferirFala({ chave, video_id, video_url } = {}) {
   const url = video_url || (video_id ? (d.obterVideo(video_id) || {}).video_url : null) || (pronto && pronto.video_url) || ep.video_url || null;
   return { chave, video_url: url, ...(await revisor.revisar(lara.falas(ep), url)) };
 }
+// Teste da música de fundo num vídeo da Lara: simular = só o arquivo local; sem simular sobe e o ECO confere com a
+// música (nada é agendado). O rodízio de trechos só anda no caminho de verdade (sem simular).
+async function testarMusica({ chave, video_id, video_url, simular = true } = {}) {
+  const ep = chave ? lara.EPISODIOS.find((e) => e.chave === chave) : null;
+  if (chave && !ep) throw new Error(`episódio "${chave}" não existe`);
+  const pronto = chave ? lara.prontos()[chave] : null;
+  const url = video_url || (video_id ? (d.obterVideo(video_id) || {}).video_url : null) || (pronto && pronto.video_url) || (ep && ep.video_url) || null;
+  if (!url) throw new Error('informe video_url, video_id ou a chave de um episódio com vídeo');
+  return { chave, video_url: url, ...(await musicaLara.comMusica({ videoUrl: url, nome: `teste-${chave || video_id || 'url'}`, falas: ep && !simular ? lara.falas(ep) : null, hfMcp: d.hfMcp, simular })) };
+}
 
-module.exports = { iniciar, executar, estado, temaCampeao, anteciparLara, conferirFala };
+module.exports = { iniciar, executar, estado, temaCampeao, anteciparLara, conferirFala, testarMusica };

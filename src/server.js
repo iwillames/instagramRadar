@@ -895,6 +895,11 @@ rota('POST', '/api/lara/antecipar', async ({ body }) => {
 rota('POST', '/api/lara/revisar', async ({ body }) => {
   try { return await videoDiario.conferirFala({ chave: String((body && body.chave) || ''), video_id: body && body.video_id, video_url: body && body.video_url }); } catch (e) { throw new ErroHttp(400, e.message); }
 });
+// Música de fundo da Lara (src/musica_lara.js): {chave|video_id|video_url, simular (padrão true)}; nada é agendado
+rota('POST', '/api/lara/musica', async ({ body }) => {
+  const b = body || {};
+  try { return await videoDiario.testarMusica({ chave: b.chave ? String(b.chave) : null, video_id: b.video_id, video_url: b.video_url, simular: b.simular !== false }); } catch (e) { throw new ErroHttp(400, e.message); }
+});
 rota('POST', '/api/video-diario/executar', () => { videoDiario.executar({ forcar: true }).catch(() => {}); return { ok: true, iniciado: true }; });
 // Programação semanal de carrossel (src/carrossel_semanal.js): estado, prévia de todas as peças sem gravar e preparo já
 rota('GET', '/api/carrossel-semanal', () => carrosselSemanal.estado());
