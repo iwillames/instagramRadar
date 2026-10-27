@@ -1,8 +1,19 @@
 # Decisões planejadas nas reuniões dos robôs
 
-Atualizado em 20/10/2026, 07:26. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
+Atualizado em 26/10/2026, 09:03. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
 
-## Esperando o Isaac (3)
+## Esperando o Isaac (4)
+
+### #31 · Mostrar o custo real do primeiro orçamento do teste na tela de fim do período grátis
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** operação do funil, proposta de ÍRIS
+- **Por quê:** pauta 5: taxa_assinatura está 0% com 5 testes, e nenhum dos 6 em teste agora fez orçamento; sem ver o número dele, não assina
+- **O que fazer:** Alterar a tela final do teste de 14 dias para exibir o custo real (material + energia + hora + refugo) do primeiro orçamento do usuário, com a margem dele, em vez de um exemplo genérico.
+- **Meta:** Testes → assinaturas pagas (7 dias, %) de 0 para **20** em 14 dias
+- **Reunião:** #10 de 26/10/2026, 09:00 (reuniao-10-2026-10-26.md)
+- **Risco:** Se o lead não fez nenhum orçamento no teste, a tela precisa de fallback claro (botão para fazer um orçamento rápido ou mensagem de próximo passo).
+- **Supervisor:** Proposta válida: taxa_assinatura está 0% (base 5, gargalo real), nenhum dos 6 testes em andamento fez orçamento, alvo 20% em 14 dias é realista (tarefa em andamento já desde dia 6), e o caminho existe (mostrar custo real → decisão de assinar). Risco identificado (fallback se sem orçamento).
 
 ### #16 · Pedir números de uma peça antes de enviar o link do teste em réplicas com sinais de interesse
 
