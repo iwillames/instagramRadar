@@ -17,6 +17,7 @@ npm start            # servidor + painel em http://localhost:3100 (porta em PORT
 npm run coletar      # coleta completa via linha de comando
 npm run demo         # popula dados fictícios (.exemplo)
 node --check src/X.js  # validação de sintaxe (não há lint nem testes automatizados ainda)
+node scripts/medidor.js 30  # custo de IA por robô, pacote e unidade; só lê a API do servidor no ar
 ```
 
 **Em produção o Radar roda como serviço do Windows, não pelo preview** (17/09/2026: o servidor dentro do app Claude morreu com a tela bloqueada). Tarefa agendada "Radar Instagram - Servico" (ao logar + a cada 5 min) → `servico/iniciar-oculto.vbs` → `servico/radar-servico.ps1` (vigia: uma cópia só, impede suspensão, confere `GET /api/saude` a cada 20 s, sobe/reinicia o Node, reabre o Chrome se fechar, não sobe se o banco sumir; com login automático do Windows ativo e PC recém-ligado, bloqueia a tela logo no início). A tarefa é do usuário (sem admin): só roda depois do login, por isso o PC deve ter login automático para voltar sozinho após reinício/queda de energia. Logs em `%USERPROFILE%RadarInstagramlogs` (`vigia.log`, `servidor-*.log`). Instalar/atualizar: `powershell -ExecutionPolicy Bypass -File servicoinstalar-servico.ps1`; parar de propósito: `servicoparar-servico.ps1` (cria `PARAR_SERVICO`). Reiniciar o servidor = encerrar o `node.exe` do Radar; o vigia sobe de novo em até ~1 min. O preview do Claude (`.claude/launch.json`) só **anexa** a `http://localhost:3100`, nunca sobe servidor próprio.
