@@ -1,8 +1,41 @@
 # Decisões planejadas nas reuniões dos robôs
 
-Atualizado em 26/10/2026, 09:03. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
+Atualizado em 02/11/2026, 09:03. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
 
-## Esperando o Isaac (4)
+## Esperando o Isaac (7)
+
+### #41 · Resgatar leads que descrevem método próprio com a conta de uma peça no Direct antes do link de teste
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** operação do funil, proposta de SKILLS
+- **Por quê:** pauta 4: taxa_cadastro em 2,6% contra meta de 10%, porque a réplica manda link direto para quem já tem sistema
+- **O que fazer:** Quando a IA identifica na resposta que o lead já tem método, planilha ou margem própria, responder pedindo os números de UMA peça (peso, horas e tarifa) e fazer a conta aqui antes de mandar o link do /cadastro
+- **Meta:** Receberam o link ou clicaram no site → cadastros (7 dias, %) de 2.6 para **6.5** em 14 dias
+- **Reunião:** #11 de 02/11/2026, 09:00 (reuniao-11-2026-11-02.md)
+- **Risco:** A IA pode não identificar corretamente quem já tem método e mandar link do mesmo jeito, mantendo a taxa em 2,6%
+- **Supervisor:** Proposta bem focada em taxa_cadastro (2,6%, meta 10%, pauta 4). O caminho existe: quem já tem método recebe conta no Direct em vez de link direto, aumentando confiança antes do cadastro. Meta de 6,5% em 14 dias é conservadora e realista. Tipo tarefa está claro: IA identifica método → pede números de uma peça → faz conta aqui → manda link. Não depende de Isaac manualmente.
+
+### #40 · Validar a landing page /cadastro e alinhá-la com a promessa do Direct
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** operação do funil, proposta de GIL
+- **Por quê:** pauta 4 (Receberam o link / cliques no site → cadastros: 2,6%, meta 10%)
+- **O que fazer:** Revisar a página /cadastro que o lead vê ao clicar do Direct: contar campos do formulário, confirmar que a frase '14 dias grátis, acesso completo, sem cartão' aparece antes dele preencher, e testar o fluxo como lead frio do Direct para validar conversão.
+- **Meta:** Receberam o link ou clicaram no site → cadastros (7 dias, %) de 2.6 para **6** em 14 dias
+- **Reunião:** #11 de 02/11/2026, 09:00 (reuniao-11-2026-11-02.md)
+- **Risco:** Se a página tiver muitos campos ou a promessa não bater, o lead sai sem cadastrar; a taxa pode piorar antes de melhorar se o teste levar tempo.
+- **Supervisor:** Proposta bem definida, cita o número correto da pauta (gargalo em taxa_cadastro 2,6%), não depende de trabalho manual repetido do Isaac, e o caminho é claro: validar landing page melhora conversão. Meta de 6% em 14 dias é realista (próximo da meta de 10%). Tipo tarefa está bem descrito para um programador executar.
+
+### #39 · Automatizar a réplica que pede os números da peça em vez de enviar link direto
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** operação do funil, proposta de RUI
+- **Por quê:** pauta 3: das 82 que responderam, só 15,9% receberam o próximo passo, e 42 réplicas estão presas aguardando o Isaac; a conta no Direct (já implementada) destranca essas mensagens sem depender de revisão, soltando o próximo passo para quem tem números
+- **O que fazer:** Remover a guarda do supervisor nas réplicas que pedem os números de uma peça (peso, horas, tarifa) e deixá-las saírem automáticas quando o lead disser que já tem método ou planilha, disparando o cálculo no template existente
+- **Meta:** Responderam → receberam o próximo passo (7 dias, %) de 15.9 para **28** em 14 dias
+- **Reunião:** #11 de 02/11/2026, 09:00 (reuniao-11-2026-11-02.md)
+- **Risco:** A réplica sai para pessoas que não têm realmente os dados ou que desistiram, aumentando ruído no Direct
+- **Supervisor:** Proposta bem focada no gargalo real: 42 réplicas esperando Isaac travam a taxa_proximo_passo (15,9%). O caminho existe no Radar (réplica automática → próximo passo). Automatizar a réplica de números da peça resolve sem depender de Isaac. Meta de 28% em 14 dias é realista saindo dessas 42 mensagens travadas. Tipo tarefa está claro.
 
 ### #31 · Mostrar o custo real do primeiro orçamento do teste na tela de fim do período grátis
 
