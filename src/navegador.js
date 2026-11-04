@@ -299,9 +299,38 @@ function inserirTextoNo(backendId, texto) {
 // ---------------------------------------------------------------
 // Instagram
 // ---------------------------------------------------------------
+// Aba que recusa script (03/11/2026): das 15:52 de 02/11 às 16:55 de 03/11 a aba do agente recusou TODO comando com
+// "Cannot access contents of the page..." mesmo com a permissão da extensão certa e o Instagram carregado: 25 h sem DM,
+// curtida nem seguida, e 26 segundos toques queimados. Mandar a aba a uma página do Radar e voltar troca o processo
+// dela e resolveu na hora. Agora é automático: o comando que recebe esse erro troca o processo antes de devolver o erro,
+// e o próximo comando já pega a aba boa. Nada é repetido aqui, a não ser a leitura da conta (só leitura).
+const semAcessoAba = (e) => /Cannot access contents of/i.test(String((e && e.message) || e));
+let ultimaTroca = 0;
+let trocasDeProcesso = 0;
+async function trocarProcessoDaAba() {
+  if (!usarPonte() || Date.now() - ultimaTroca < 60000) return false;
+  ultimaTroca = Date.now();
+  await ponte.executar('navegar', { url: `http://localhost:${require('./config').porta}/api/saude`, esperaMs: 300 }, { timeoutMs: 30000 });
+  trocasDeProcesso++;
+  return true;
+}
+async function viaPonte(tipo, args, opcoes) {
+  try { return await ponte.executar(tipo, args, opcoes); } catch (e) {
+    if (semAcessoAba(e)) { try { await trocarProcessoDaAba(); } catch { /* fica o erro original */ } }
+    throw e;
+  }
+}
+
 // Usuário logado nesta janela (null se deslogado)
 async function contaLogada() {
-  if (usarPonte()) { const r = await ponte.executar('contaLogada', {}, { timeoutMs: 60000 }); return (r && r.username) || null; }
+  if (usarPonte()) {
+    let r;
+    try { r = await viaPonte('contaLogada', {}, { timeoutMs: 60000 }); } catch (e) {
+      if (!semAcessoAba(e)) throw e;
+      r = await ponte.executar('contaLogada', {}, { timeoutMs: 60000 }); // uma vez, já com o processo trocado
+    }
+    return (r && r.username) || null;
+  }
   const url = await urlAtual();
   let caminho = '';
   try { const u = new URL(url); caminho = /instagram\.com$/.test(u.hostname) ? u.pathname : ''; } catch { caminho = ''; }
@@ -318,7 +347,7 @@ async function contaLogada() {
 
 // Autor e legenda de um post público (o Instagram entrega isso no <meta name="description">)
 async function autorDoPost(permalink) {
-  if (usarPonte()) return ponte.executar('autorDoPost', { url: permalink }, { timeoutMs: 60000 });
+  if (usarPonte()) return viaPonte('autorDoPost', { url: permalink }, { timeoutMs: 60000 });
   await navegar(permalink, { esperarMs: 2000 });
   return avaliar(`(() => {
     const ds = document.querySelector('meta[name="description"]')?.content || '';
@@ -360,7 +389,7 @@ async function enviarDM(username, texto) {
   if (!user) throw new ErroNavegador('Username vazio');
   if (!texto || !String(texto).trim()) throw new ErroNavegador('Texto vazio');
   if (usarPonte()) {
-    const r = await ponte.executar('enviarDM', { username: user, texto: String(texto) }, { timeoutMs: 120000 });
+    const r = await viaPonte('enviarDM', { username: user, texto: String(texto) }, { timeoutMs: 120000 });
     if (!r || r.erro) throw new ErroNavegador(r ? r.erro : 'sem resposta da extensão');
     return { ok: true, thread: r.thread, via: 'extensao' };
   }
@@ -424,7 +453,7 @@ async function enviarDMPorSeletores(user, texto) {
 
 // Lista a caixa de entrada: nome exibido, prévia, se a prévia é nossa, marcador de não lida
 async function lerInbox() {
-  if (usarPonte()) return (await ponte.executar('lerInbox', {}, { timeoutMs: 60000 })) || [];
+  if (usarPonte()) return (await viaPonte('lerInbox', {}, { timeoutMs: 60000 })) || [];
   await navegar('https://www.instagram.com/direct/inbox/', { esperarMs: 3000 });
   return avaliar(`(() => {
     const main = document.querySelector('main'); if (!main) return [];
@@ -451,7 +480,7 @@ async function lerInbox() {
 // Lê a conversa com um usuário: mensagens com lado (nos | lead) pela posição na tela
 async function lerThread(username) {
   const user = String(username || '').replace(/^@/, '').trim();
-  if (usarPonte()) return ponte.executar('lerThread', { username: user }, { timeoutMs: 60000 });
+  if (usarPonte()) return viaPonte('lerThread', { username: user }, { timeoutMs: 60000 });
   await navegar(`https://ig.me/m/${encodeURIComponent(user)}`, { esperarMs: 3000 });
   return avaliar(`(async () => {
     const espera = (ms) => new Promise(r => setTimeout(r, ms));
@@ -487,7 +516,7 @@ async function seguir(username) {
   const user = String(username || '').replace(/^@/, '').trim().toLowerCase();
   if (!user) throw new ErroNavegador('Username vazio');
   if (!usarPonte()) throw new ErroNavegador('Seguir só está disponível no modo extensão');
-  const r = await ponte.executar('seguir', { username: user }, { timeoutMs: 90000 });
+  const r = await viaPonte('seguir', { username: user }, { timeoutMs: 90000 });
   if (!r || r.erro) throw new ErroNavegador(r ? r.erro : 'sem resposta da extensão');
   return r;
 }
@@ -495,7 +524,7 @@ async function seguir(username) {
 // Curtir e comentar posts (aquecimento da conta). Só no modo extensão/sessão.
 async function curtir(url) {
   if (!usarPonte()) throw new ErroNavegador('Curtir só está disponível no modo extensão');
-  const r = await ponte.executar('curtir', { url: String(url) }, { timeoutMs: 90000 });
+  const r = await viaPonte('curtir', { url: String(url) }, { timeoutMs: 90000 });
   if (!r || r.erro) throw new ErroNavegador(r ? r.erro : 'sem resposta da extensão');
   return r;
 }
@@ -508,7 +537,7 @@ async function tiktokPerfil(username) {
 }
 async function comentar(url, texto) {
   if (!usarPonte()) throw new ErroNavegador('Comentar só está disponível no modo extensão');
-  const r = await ponte.executar('comentar', { url: String(url), texto: String(texto) }, { timeoutMs: 120000 });
+  const r = await viaPonte('comentar', { url: String(url), texto: String(texto) }, { timeoutMs: 120000 });
   if (!r || r.erro) throw new ErroNavegador(r ? `${r.erro}${r.diag ? ` · diag: ${JSON.stringify(r.diag)}` : ''}` : 'sem resposta da extensão');
   return r;
 }
@@ -524,6 +553,7 @@ function estado() {
 
 module.exports = {
   abrir, fechar, navegar, avaliar, urlAtual, contaLogada, autorDoPost, enviarDM, lerInbox, lerThread, seguir, curtir, comentar, tiktokPerfil,
+  trocasDeProcesso: () => trocasDeProcesso,
   snapshot, encontrar, esperarNo, clicarNo, inserirTextoNo,
   estado, chromeRespondendo, ErroNavegador, PERFIL, PORTA,
 };

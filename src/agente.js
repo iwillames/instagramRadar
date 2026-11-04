@@ -250,10 +250,20 @@ let contaErrada = { username: null, desde: null, ultimoAviso: 0 };
 const AVISO_CONTA_CADA = 2 * 60 * 60 * 1000;
 // Chrome sem login: mesma lógica (desde quando, alerta forte no Telegram depois de 30 min parado)
 let semLogin = { desde: null, alertou: false };
+// Chrome que não obedece (03/11/2026): a aba recusou todo script por 25 h e ninguém foi avisado; o Isaac viu os
+// contadores zerados na tela. Qualquer erro do navegador por 30 min seguidos vira alerta no Telegram, e a volta também.
+let falhaNavegador = { desde: null, alertou: false, erro: '' };
 const ALERTA_PARADO_MIN = 30;
+const escHtml = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function alertarParado() {
   const tg = (texto) => { try { telegram.enviar(texto).catch(() => {}); } catch { /* opcional */ } };
   const min = (t) => Math.round((Date.now() - Date.parse(t)) / 60000);
+  if (falhaNavegador.desde && !falhaNavegador.alertou && obterCfg().modo !== 'desligado' && min(falhaNavegador.desde) >= ALERTA_PARADO_MIN) {
+    falhaNavegador.alertou = true;
+    tg(`⛔ <b>Agente parado há ${min(falhaNavegador.desde)} min</b>
+O Chrome não está obedecendo ao Radar: ${escHtml(falhaNavegador.erro.slice(0, 220))}
+Enquanto isso não sai DM, curtida nem seguida. O Radar já tentou trocar o processo da aba sozinho. Se continuar, feche a aba fixada do Instagram (ela reabre sozinha) ou recarregue a extensão em chrome://extensions.`);
+  }
   if (contaErrada.username && !contaErrada.alertou && min(contaErrada.desde) >= ALERTA_PARADO_MIN) {
     contaErrada.alertou = true;
     tg(`⛔ <b>Agente parado há ${min(contaErrada.desde)} min</b>
@@ -268,9 +278,22 @@ O Chrome está sem login no Instagram. Entre na conta @${obterCfg().conta}: ele 
 }
 async function garantirNavegador(ciclo) {
   const cfg = obterCfg();
-  await navegador.abrir({ visivel: cfg.visivel !== 0 });
-  if (Date.now() - contaCache.em > 5 * 60000 || !contaCache.username) {
-    contaCache = { username: await navegador.contaLogada(), em: Date.now() };
+  const trocasAntes = navegador.trocasDeProcesso();
+  try {
+    await navegador.abrir({ visivel: cfg.visivel !== 0 });
+    if (Date.now() - contaCache.em > 5 * 60000 || !contaCache.username) {
+      contaCache = { username: await navegador.contaLogada(), em: Date.now() };
+    }
+  } catch (e) {
+    falhaNavegador = falhaNavegador.desde ? { ...falhaNavegador, erro: e.message } : { desde: agora(), alertou: false, erro: e.message };
+    throw e;
+  }
+  if (navegador.trocasDeProcesso() !== trocasAntes) registrar('aviso', ciclo, 'A aba do agente recusou o script da extensão ("Cannot access contents of the page"): troquei o processo da aba (página do Radar e volta) e a leitura voltou.');
+  if (falhaNavegador.desde) {
+    const min = Math.round((Date.now() - Date.parse(falhaNavegador.desde)) / 60000);
+    registrar('info', ciclo, `Chrome do agente voltou a responder depois de ${min} min com erro (${falhaNavegador.erro.slice(0, 160)}).`);
+    if (falhaNavegador.alertou) { try { telegram.enviar(`✅ <b>Agente de volta</b> depois de ${min} min parado: o Chrome voltou a obedecer.`).catch(() => {}); } catch { /* opcional */ } }
+    falhaNavegador = { desde: null, alertou: false, erro: '' };
   }
   if (!contaCache.username) {
     if (!semLogin.desde) { semLogin = { desde: agora(), alertou: false }; registrar('aviso', ciclo, 'Chrome do agente sem login no Instagram: entre na conta na janela aberta e tente de novo.'); }
@@ -921,7 +944,13 @@ async function enviarUm(envio, { forcar = false } = {}) {
   }
   if (!claim.changes) { registrar('aviso', 'enviar', `#${envio.id} @${envio.username}: outro processo já pegou este envio (status atual não é ${permitidos.join('/')}); nada enviado.`); return { ok: false, motivo: 'já reivindicado' }; }
   ultimaTentativaEnvioMs = Date.now();
-  const conta = await garantirNavegador('enviar');
+  // 03/11/2026: um erro aqui (fora do try de baixo) deixava o envio em ENVIANDO para sempre. Foram 16 presos na pane da
+  // aba de 02–03/11, todos sem nada enviado, porque a conversa nem tinha sido aberta. Nada saiu → volta para a fila.
+  let conta;
+  try { conta = await garantirNavegador('enviar'); } catch (e) {
+    voltar(envio.status === 'ENVIANDO' ? 'APROVADO' : envio.status, `navegador antes de abrir a conversa: ${e.message}`);
+    throw e;
+  }
   if (!conta) { voltar(envio.status === 'ENVIANDO' ? 'APROVADO' : envio.status, 'Chrome do agente sem login'); throw new Error('Chrome do agente sem login'); }
   const textoEnvio = String(envio.texto).replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
   try {
@@ -1609,7 +1638,11 @@ async function segundoToqueUm() {
   const alvo = { ...lead, post_id: post.id, permalink: post.permalink, legenda: post.caption || '' };
   let r;
   try { r = await engajarUm({ alvo, forcarComentario: true }); }
-  catch (e) { marcar('ERRO', post.permalink, String(e.message).slice(0, 300)); throw e; }
+  catch (e) {
+    // aba sem acesso = a página nem foi tocada: não queima a única tentativa do lead (26 queimadas em 02–03/11/2026)
+    if (/Cannot access contents of/i.test(e.message)) { contaCache = { username: contaCache.username, em: 0 }; throw e; }
+    marcar('ERRO', post.permalink, String(e.message).slice(0, 300)); throw e;
+  }
   marcar(r && r.comentou ? 'OK' : 'PULADO', post.permalink, r && r.comentou ? null : (r && r.pulado) || 'comentário não publicado');
   if (r && r.comentou) {
     leads.atualizarLead(lead.id, { proximo_passo: 'Segundo toque feito (curtida + comentário no post); aguardar resposta' });
