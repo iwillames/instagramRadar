@@ -1,8 +1,19 @@
 # Decisões planejadas nas reuniões dos robôs
 
-Atualizado em 02/11/2026, 09:03. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
+Atualizado em 09/11/2026, 09:04. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
 
-## Esperando o Isaac (7)
+## Esperando o Isaac (8)
+
+### #48 · Concentrar abordagens em terça e quarta, dias de maior resposta
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** operação do funil, proposta de DENTO
+- **Por quê:** Na pauta 1, taxa_resposta é 33,9% e precisa chegar a 40% em 14 dias; na prospeccão, terça (42,6%) e quarta (43,2%) têm 15 pontos acima de domingo (34,1%) e sábado (26,2%)
+- **Mudança:** `peso_semana` de 1,0.7,0.7,1,1,0.7,1 para **0.6,1,1,1,1,0.7,0.6** (aplica sozinha ao aprovar)
+- **Meta:** Abordados → responderam (7 dias, %) de 33.9 para **40** em 14 dias
+- **Reunião:** #12 de 09/11/2026, 09:00 (reuniao-12-2026-11-09.md)
+- **Risco:** Reduzir domingo e sábado pode perder leads que só estão ativos nesses dias, mesmo com taxa menor
+- **Supervisor:** Proposta bem fundamentada com números da pauta. Concentrar peso_semana em terça e quarta (42,6% e 43,2% vs 34,1% domingo) é configuração permitida dentro dos limites. Meta taxa_resposta 33,9% → 40% em 14 dias é realista se aproveitar dias de pico. Risco válido mas aceitável: lotes menores em dias baixos continuam saindo.
 
 ### #41 · Resgatar leads que descrevem método próprio com a conta de uma peça no Direct antes do link de teste
 
