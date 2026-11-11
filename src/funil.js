@@ -80,7 +80,29 @@ function testeAB() {
     else if (Math.abs(a.taxa - b.taxa) < 3) leitura = `Empate técnico: A ${a.taxa}% × B ${b.taxa}%.`;
     else leitura = `Variante ${a.taxa > b.taxa ? 'A (dor primeiro)' : 'B (pergunta primeiro)'} na frente: A ${a.taxa}% × B ${b.taxa}%.`;
   }
-  return { variantes, na_fila: naFila, leitura };
+  // Teste B × C (10/11/2026): a C nasceu depois de 1.000+ envios da B, então a comparação só vale do primeiro envio
+  // da C em diante. E a taxa de resposta já era boa: o que decide é quantos chegam ao link do cadastro.
+  const c = variantes.find((v) => v.variante === 'C');
+  let teste_c = null;
+  if (c && c.desde) {
+    const lados = todos(`SELECT e.variante, COUNT(*) enviadas,
+        SUM(EXISTS (SELECT 1 FROM lead_historico h WHERE h.lead_id = e.lead_id AND h.tipo='resposta' AND h.criado_em >= e.enviado_em)) responderam,
+        SUM(EXISTS (SELECT 1 FROM envios r WHERE r.lead_id = e.lead_id AND r.tipo='resposta' AND r.status='ENVIADO' AND r.texto LIKE '%wilprintflow%')) receberam_link,
+        SUM(EXISTS (SELECT 1 FROM leads l WHERE l.id = e.lead_id AND l.status IN ('TRIAL','CLIENTE'))) cadastros
+      FROM envios e WHERE e.tipo='abordagem' AND e.status='ENVIADO' AND e.variante IN ('B','C') AND e.enviado_em >= ? GROUP BY 1 ORDER BY 1`, c.desde)
+      .map((l) => ({ ...l, taxa_resposta: pct(l.responderam || 0, l.enviadas), taxa_link: pct(l.receberam_link || 0, l.enviadas) }));
+    const lb = lados.find((l) => l.variante === 'B'); const lc = lados.find((l) => l.variante === 'C');
+    let leituraC = 'Teste B × C ainda sem envios dos dois lados.';
+    if (lb && lc) {
+      const minimo = Math.min(lb.enviadas, lc.enviadas);
+      leituraC = minimo < 40
+        ? `Teste B × C, cedo para concluir: ${lb.enviadas} enviadas na B e ${lc.enviadas} na C (mínimo confiável: 40 em cada).`
+        : `Teste B × C desde ${String(c.desde).slice(0, 10)}: receberam o link ${lb.taxa_link}% na B × ${lc.taxa_link}% na C; responderam ${lb.taxa_resposta}% × ${lc.taxa_resposta}%; cadastros ${lb.cadastros || 0} × ${lc.cadastros || 0}.`;
+    }
+    teste_c = { desde: c.desde, lados, leitura: leituraC };
+    leitura = `${leituraC} (Histórico: ${leitura})`;
+  }
+  return { variantes, na_fila: naFila, leitura, teste_c };
 }
 
 // Cadastro atribuído pela UTM: lead que ainda não é TRIAL/CLIENTE passa a TRIAL, com nota no histórico.

@@ -180,7 +180,19 @@ const REGRAS_DM_B = `Regras da primeira mensagem (abordagem, VARIANTE B "pergunt
 - NÃO feche com uma segunda pergunta; a única pergunta é a do começo;
 - se um vídeo for informado no contexto, pode citá-lo pelo tema em meia frase, SEM link;
 - nenhum link, nenhum preço, nenhuma promessa fora dos fatos do produto; português do Brasil natural, no máximo um emoji.`;
-const regrasDm = (variante) => (variante === 'B' ? REGRAS_DM_B : REGRAS_DM);
+// C = "rotina dos pedidos" (10/11/2026, ainda só em dry-run: o agente não escolhe esta variante).
+// Motivo medido em 30 dias: 124 leads responderam "já tenho meu método" e, de 20 contas feitas no Direct,
+// 19 mostraram lucro (margem mediana 59%). A tese "você cobra abaixo do custo" não se sustenta com esse público;
+// a C troca a dor de preço pela de tempo e organização (orçamento, pedidos, fila por impressora).
+const REGRAS_DM_C = `Regras da primeira mensagem (abordagem, VARIANTE C "rotina dos pedidos"):
+- voz da marca, assinada "— Isaac" no fim; 300 a 480 caracteres;
+- 1ª frase: uma observação ESPECÍFICA e verdadeira do post/perfil informado, em poucas palavras (nunca invente detalhes);
+- 2ª frase: UMA pergunta concreta e fácil de responder sobre a ROTINA dos pedidos da pessoa, ligada ao que ela mostrou (quantas encomendas toca ao mesmo tempo, onde anota os pedidos em andamento, quanto tempo leva para montar um orçamento quando o cliente pede, como sabe o que está em cada impressora);
+- depois, em uma ou duas frases, por que você pergunta: "somos o WilPrintFlow" e a dor de organização que vemos em quem imprime pra vender (orçamento que toma tempo, pedido espalhado em conversa e caderno, prazo que aperta, fila por impressora), sem bajulação e sem discurso de venda;
+- PROIBIDO nesta variante: perguntar como a pessoa chegou no preço ou quanto cobra; sugerir que ela cobra errado, abaixo do custo ou que esquece algum custo; falar em custo real, hora-máquina, refugo ou purga; citar vídeo, mesmo que um vídeo venha no contexto;
+- NÃO feche com uma segunda pergunta; a única pergunta é a do começo;
+- nenhum link, nenhum preço, nenhuma promessa fora dos fatos do produto; português do Brasil natural, no máximo um emoji.`;
+const regrasDm = (variante) => (variante === 'C' ? REGRAS_DM_C : variante === 'B' ? REGRAS_DM_B : REGRAS_DM);
 
 // Regras resumidas das skills cold-email e social (marketingskills, instaladas em 11/10/2026 a pedido do Isaac).
 // Só o que vale para Direct e Reels, em poucas linhas: a skill inteira (~25 mil tokens) multiplicaria o custo de cada chamada.
@@ -279,6 +291,9 @@ async function supervisionar({ tipo, texto, lead, contexto = '', historico = [],
         + (historico.length ? `\nCONVERSA ATÉ AQUI:\n${historico.map((m) => `${m.lado === 'nos' ? 'NÓS' : 'LEAD'}: ${m.texto}`).join('\n')}\n` : '')
         + blocoCalculo
         + blocoAtraso
+        + (tipo === 'resposta' && lead && lead.__variante === 'C' && !calculo
+          ? `\nCRITÉRIO QUE VENCE OS DEMAIS NESTA CONVERSA: ${REGRAS_REPLICA_C}\nAPROVE a réplica que segue isso (inclusive o link de /cadastro logo depois de o lead contar como organiza os pedidos, sem pedir números) e REPROVE a que pede os números de uma peça ou fala de preço errado sem o lead ter puxado o assunto.\n`
+          : '')
         + `\nTEXTO A AVALIAR:\n"""${texto}"""`,
     }],
   });
@@ -375,6 +390,9 @@ function mensagensParaConta(mensagens) {
 }
 
 // `saida` (opcional) recebe a conta feita, para o supervisor saber que os valores em R$ são do sistema.
+// Réplica de quem recebeu a abertura C (10/11/2026): a conversa segue na rotina dos pedidos, sem pedir os números da peça.
+const REGRAS_REPLICA_C = "ROTINA DOS PEDIDOS (este lead recebeu a abertura que pergunta como ele organiza os pedidos; a conversa é sobre tempo e organização, não sobre preço): NÃO peça os números de uma peça, NÃO sugira que ele cobra errado e NÃO puxe para custo real, hora-máquina ou refugo, a não ser que ELE traga o assunto de preço (aí valem as regras normais). Se ele contou como organiza os pedidos (caderno, conversa, planilha, de cabeça) ou reclamou de tempo, prazo ou bagunça: reconheça em meia frase o que ele disse, diga em UMA frase o que o sistema faz para isso, só com os fatos do produto (cada pedido vira orçamento e entra na fila da impressora, com prazo e status), e dê o próximo passo https://wilprintflowapp.online/cadastro com \"14 dias grátis, acesso completo, sem cartão\". Depois do link não faça outra pergunta. Se ele disse que já se organiza bem, que são poucos pedidos ou que não precisa: responda exatamente SEM_RESPOSTA (ou um agradecimento de uma linha se ele perguntou algo). Se ele perguntou QUANTO CUSTA: a mensagem é só o preço na primeira frase (R$ 45 por mês, sem fidelidade, 14 dias grátis, acesso completo, sem cartão) e o link https://wilprintflow.com.br; não acrescente a explicação da fila de pedidos. Se ele perguntou COMO FUNCIONA: explique em uma ou duas frases com os fatos do produto e mande https://wilprintflowapp.online/cadastro com os 14 dias grátis.";
+
 async function responderConversa(conversa, mensagens, lead, saida = {}) {
   if (!disponivel()) throw new Error(motivoIndisponivel());
   const historico = (mensagens || []).slice(-12).map((m) => `${m.minha ? 'EU (WilPrintFlow)' : `LEAD (@${conversa.participante_username || '?'})`}: ${m.texto}`).join('\n');
@@ -407,6 +425,8 @@ async function responderConversa(conversa, mensagens, lead, saida = {}) {
   if (!blocoCalc && jaPediuNumeros) {
     blocoCalc = '\n\nVOCÊ JÁ PEDIU OS NÚMEROS DE UMA PEÇA NESTA CONVERSA e ele não mandou completo. NÃO peça de novo (nem "faltou o peso"). Responda ao que ele disse, aproveite o número que ele deu se der, e dê o próximo passo com link: https://wilprintflowapp.online/cadastro ("lá você coloca peso e horas e a conta sai sozinha em cada pedido"), com "14 dias grátis, acesso completo, sem cartão"; ou a calculadora https://wilprintflowapp.online/calculadora se ele preferir fazer a conta sozinho. Exceção: se ele recusou ou encerrou, siga a regra (6).';
   }
+  // Abertura C sem conta feita: este bloco substitui o pedido de números e vence a seção CONTA NO DIRECT
+  if (lead && lead.__variante === 'C' && !calc) blocoCalc = `\n\n${REGRAS_REPLICA_C}\nEsta seção vence os passos (2), (3) e (4) acima e a seção CONTA NO DIRECT.`;
   if (lead && lead.__atrasada) blocoCalc += '\n\nATRASO: esta mensagem dele ficou dias sem resposta nossa. Comece com um pedido de desculpa curto e natural pela demora (sem explicar o motivo) e siga normalmente.';
   // Quem está no teste e autorizou o Direct: a conversa segue as regras do acompanhamento, com o estágio do teste
   const blocoTrial = lead && lead.__trial

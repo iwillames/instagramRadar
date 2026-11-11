@@ -58,6 +58,13 @@ const PADROES = {
   // Teste A/B de abertura das DMs (1 = metade dos leads recebe a variante B "pergunta primeiro").
   // Encerrado em 05/10/2026: B 23,8% (15/63) × A 16,4% (11/67). Sem teste, todo lead recebe `abertura`.
   teste_ab: 0, abertura: 'B',
+  // Teste B × C (10/11/2026, aprovado pelo Isaac): com teste_c=1, lead de id ímpar recebe a variante C "rotina dos
+  // pedidos" e o de id par segue na `abertura`. Em 30 dias, 124 leads responderam "já tenho meu método" e 19 de 20
+  // contas feitas no Direct mostraram lucro: a tese do preço errado não leva ninguém ao cadastro.
+  teste_c: 0,
+  // Perfis com menos de 500 seguidores eram 73% dos abordados (682 de 934). No máximo esta fatia de cada lote da
+  // prospecção pode ser de perfil pequeno; o resto fica como NOVO, sem abordagem. 100 = sem limite.
+  pequenos_max_pct: 40,
   // Aquecimento antes da DM (20/09/2026): dos 30 leads que nunca seguimos, 0 responderam; dos 47 seguidos, 2.
   // DM de desconhecido cai em "Solicitações de mensagem". A abordagem só sai depois que o lead foi seguido ou teve um post curtido há
   // pelo menos `aquecer_horas`; se o aquecimento não acontecer em `aquecer_espera_max_h`, a DM sai assim mesmo (nunca trava a fila).
@@ -125,7 +132,7 @@ function definirPiloto(ligar, origem = 'painel') {
 }
 
 // Chaves cuja mudança fica registrada no log (para saber quem desligou o quê e quando)
-const CHAVES_RASTREADAS = ['followup_dias', 'retomada_max_dia', 'retomada_dias_semana', 'video_diario_lara', 'video_diario_so_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'retomada', 'retomada_auto','aquecer', 'aquecer_horas', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
+const CHAVES_RASTREADAS = ['followup_dias', 'retomada_max_dia', 'retomada_dias_semana', 'video_diario_lara', 'video_diario_so_lara', 'segundo_toque', 'trial', 'trial_auto', 'followup', 'teste_ab','abertura', 'teste_c', 'pequenos_max_pct', 'retomada', 'retomada_auto','aquecer', 'aquecer_horas', 'modo', 'engajar', 'seguir', 'seguir_ao_engajar', 'responder_comentarios', 'video_diario', 'video_diario_modelo', 'tiktok_negocio', 'max_dia', 'janela_frio', 'peso_semana', 'resposta_max_dia', 'curtir_max_dia', 'comentar_max_dia', 'seguir_max_dia', 'responder_max_dia', 'janela', 'conta', 'intervalo_min', 'max_fila', 'prospectar_cada_min', 'prospectar_lote', 'escada_alvo', 'escada_passo', 'engajar_cada_min'];
 function salvarCfg(novo, origem = 'painel') {
   const antes = obterCfg();
   for (const k of Object.keys(PADROES)) {
@@ -339,7 +346,8 @@ function prioridadeLead(lead, post) {
   const t = leads.normalizar(`${lead.biografia || ''} ${(post && post.legenda) || ''} ${typeof lead.sinais === 'string' ? lead.sinais : JSON.stringify(lead.sinais || '')}`);
   const motivos = []; let p = 0;
   const seg = Number(lead.seguidores), sc = Number(lead.score);
-  if (seg >= 1000 && seg < 5000) { p += 2; motivos.push('1k–5k seguidores'); } else if (seg < 300 || seg >= 5000) p += 1;
+  // 10/11/2026: perfil com menos de 500 seguidores deixou de ganhar ponto (até aqui, menos de 300 ganhava 1)
+  if (seg >= 1000 && seg < 5000) { p += 2; motivos.push('1k–5k seguidores'); } else if (seg >= 500) p += 1;
   if (sc >= 60 && sc < 80) { p += 2; motivos.push('score 60–79'); } else if (sc >= 80 && sc < 100) p += 1;
   if (/cosplay|action|figure|miniatura|rpg|colecion/.test(t)) { p += 1; motivos.push('figuras/miniaturas'); }
   if (/shopee|elo7|mercado ?livre|amazon/.test(t)) { p += 1; motivos.push('marketplace'); }
@@ -404,13 +412,16 @@ const MAX_RODADAS_SUPERVISAO = 2;
 async function gerarAbordagem(lead, post) {
   // Teste A/B: metade dos leads para cada abertura, fixo por lead (id par = A, ímpar = B)
   const cfgAb = obterCfg();
-  const variante = Number(cfgAb.teste_ab) === 1 ? (Number(lead.id) % 2 === 1 ? 'B' : 'A') : (cfgAb.abertura === 'A' ? 'A' : 'B');
+  const fixa = cfgAb.abertura === 'A' ? 'A' : cfgAb.abertura === 'C' ? 'C' : 'B';
+  const variante = Number(cfgAb.teste_c) === 1 ? (Number(lead.id) % 2 === 1 ? 'C' : fixa)
+    : Number(cfgAb.teste_ab) === 1 ? (Number(lead.id) % 2 === 1 ? 'B' : 'A') : fixa;
   const seg = segmentoDe(`${lead.biografia || ''} ${limpar(post && post.legenda)}`);
   const reel = reelParaSegmento(seg);
   if (iaMod.disponivel()) {
     const base = post && post.origem === 'comentario'
       ? `O lead comentou no nosso Reel sobre "${post.reel ? post.reel.dor : 'custo por peça'}"; comentário/legenda: "${limpar(post && post.legenda).slice(0, 300)}". Não precisa citar outro vídeo.`
-      : `Post que motivou o contato: "${limpar(post && post.legenda).slice(0, 300)}". Vídeo nosso que combina com este perfil (cite pelo tema, sem link): "${reel.frase}".`;
+      // os vídeos do catálogo falam de custo; a C fala da rotina dos pedidos e não cita vídeo
+      : `Post que motivou o contato: "${limpar(post && post.legenda).slice(0, 300)}".${variante === 'C' ? '' : ` Vídeo nosso que combina com este perfil (cite pelo tema, sem link): "${reel.frase}".`}`;
     let contexto = base;
     let texto = null; let ultimaAvaliacao = null;
     for (let rodada = 1; rodada <= MAX_RODADAS_SUPERVISAO; rodada++) {
@@ -502,6 +513,13 @@ async function gerarResposta(lead, historico) {
   // e o supervisor aprovou; esse texto nunca pode ir para o lead.
   // Quem está no teste e autorizou o Direct: a réplica segue as regras do acompanhamento (ia.REGRAS_TRIAL)
   if (lead && lead.status === 'TRIAL') { const t = trials.obter(lead.username); if (t) lead = { ...lead, __trial: trials.contexto(t) }; }
+  // Quem recebeu a abertura C (rotina dos pedidos) segue na mesma conversa: a réplica não puxa para a conta da peça
+  if (lead && lead.id && !lead.__variante) {
+    try {
+      const ab = db.prepare("SELECT variante FROM envios WHERE lead_id=? AND tipo='abordagem' AND status='ENVIADO' ORDER BY id DESC LIMIT 1").get(lead.id);
+      if (ab && ab.variante === 'C') lead = { ...lead, __variante: 'C' };
+    } catch { /* sem variante: segue o caminho normal */ }
+  }
   const semResposta = (t) => !/\?/.test((ultima && ultima.texto) || '') && (/^\s*SEM_RESPOSTA\b/.test(t || '') || iaMod.pareceMeta(t));
   const meta = (t) => /^\s*SEM_RESPOSTA\b/.test(t || '') || iaMod.pareceMeta(t);
   if (iaMod.disponivel()) {
@@ -609,6 +627,8 @@ async function prospectar({ limite = 5 } = {}) {
     const marcarVisto = db.prepare('UPDATE posts_hashtag SET visto=1 WHERE id=?');
     const vincular = db.prepare('UPDATE posts_hashtag SET lead_id=?, visto=1 WHERE id=?');
     let vagas = Math.min(limite, cfg.max_fila - fila.PENDENTE - fila.APROVADO);
+    const tetoPequenos = Math.ceil(vagas * Math.min(100, Number(cfg.pequenos_max_pct)) / 100);
+    let pequenos = 0;
     for (const post of posts) {
       if (vagas <= 0) break;
       resumo.analisados++;
@@ -639,6 +659,13 @@ async function prospectar({ limite = 5 } = {}) {
         registrar('info', 'prospectar', `@${lead.username} descartado: ${q.motivo}`);
         continue;
       }
+      // Fatia de perfis pequenos no lote: passou do teto, o lead fica NOVO (não é descarte) e nenhuma IA é gasta com ele
+      const pequeno = !(Number(lead.seguidores) >= 500);
+      if (pequeno && pequenos >= tetoPequenos) {
+        resumo.adiados = (resumo.adiados || 0) + 1;
+        leads.atualizarLead(lead.id, { observacoes: `Agente: não abordado agora — perfil pequeno (${lead.seguidores ?? '?'} seguidores) e o lote já tinha ${pequenos}` });
+        continue;
+      }
       const ab = await gerarAbordagem(lead, post);
       if (ab.descartar) {
         resumo.descartados++;
@@ -652,7 +679,7 @@ async function prospectar({ limite = 5 } = {}) {
         .run(lead.id, lead.username, 'abordagem', ab.texto, `${q.motivo} · ${pri.texto} · post ${post.permalink}${ab.supervisao ? ` · supervisor: ${ab.supervisao}` : ''}`, status, ab.gerado_por, agora(), pri.pontos);
       marcarVariante(lead.id, ab.variante);
       leads.atualizarLead(lead.id, { ia_abordagem: ab.texto, proximo_passo: status === 'APROVADO' ? 'Agente vai enviar a DM' : 'Aprovar a DM na tela Agente' });
-      resumo.abordagens++; vagas--;
+      resumo.abordagens++; vagas--; if (pequeno) pequenos++;
       registrar('info', 'prospectar', `@${lead.username} qualificado (${q.motivo}) → abordagem ${status} (${ab.gerado_por}${ab.supervisao ? `, ${ab.supervisao}` : ''})`);
     }
     // quem comentou/mencionou a gente entra com prioridade nas vagas que sobraram
