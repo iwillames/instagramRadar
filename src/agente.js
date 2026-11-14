@@ -263,7 +263,7 @@ let falhaNavegador = { desde: null, alertou: false, erro: '' };
 const ALERTA_PARADO_MIN = 30;
 const escHtml = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function alertarParado() {
-  const tg = (texto) => { try { telegram.enviar(texto).catch(() => {}); } catch { /* opcional */ } };
+  const tg = (texto) => { try { telegram.enviar(texto, { essencial: true }).catch(() => {}); } catch { /* opcional */ } };
   const min = (t) => Math.round((Date.now() - Date.parse(t)) / 60000);
   if (falhaNavegador.desde && !falhaNavegador.alertou && obterCfg().modo !== 'desligado' && min(falhaNavegador.desde) >= ALERTA_PARADO_MIN) {
     falhaNavegador.alertou = true;
@@ -299,7 +299,7 @@ async function garantirNavegador(ciclo) {
   if (falhaNavegador.desde) {
     const min = Math.round((Date.now() - Date.parse(falhaNavegador.desde)) / 60000);
     registrar('info', ciclo, `Chrome do agente voltou a responder depois de ${min} min com erro (${falhaNavegador.erro.slice(0, 160)}).`);
-    if (falhaNavegador.alertou) { try { telegram.enviar(`✅ <b>Agente de volta</b> depois de ${min} min parado: o Chrome voltou a obedecer.`).catch(() => {}); } catch { /* opcional */ } }
+    if (falhaNavegador.alertou) { try { telegram.enviar(`✅ <b>Agente de volta</b> depois de ${min} min parado: o Chrome voltou a obedecer.`, { essencial: true }).catch(() => {}); } catch { /* opcional */ } }
     falhaNavegador = { desde: null, alertou: false, erro: '' };
   }
   if (!contaCache.username) {
@@ -488,7 +488,7 @@ function acionarIsaac(lead, mensagens, { motivo = '', resumo = '', urgencia = 'n
   const e = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const trecho = (mensagens || []).slice(-6).map((m) => `${m.lado === 'nos' ? '🟠 nós' : '👤 lead'}: ${e(String(m.texto).slice(0, 220))}`).join('\n');
   const texto = [`${urgencia === 'alta' ? '🚨' : '🙋'} <b>@${e(lead.username)} quer falar com você</b>`, e(resumo), `<i>Motivo: ${e(motivo)}</i>`, '', trecho, '', `Abrir a conversa: https://ig.me/m/${e(lead.username)}`, 'O agente respondeu que você vai falar com ele e não manda mais nada sobre esse assunto.'].filter((l) => l !== null).join('\n');
-  try { telegram.enviar(texto).catch(() => {}); } catch { /* aviso é opcional */ }
+  try { telegram.enviar(texto, { essencial: true }).catch(() => {}); } catch { /* aviso é opcional */ }
   try { db.prepare('INSERT INTO lead_historico(lead_id, tipo, texto, criado_em) VALUES(?,?,?,?)').run(lead.id, 'nota', `Agente acionou o Isaac no Telegram: ${motivo}`, agora()); } catch { /* ignora */ }
   try { leads.atualizarLead(lead.id, { proximo_passo: 'Isaac assume a conversa (lead pediu contato humano)' }); } catch { /* ignora */ }
   registrar('info', 'monitorar', `Isaac acionado no Telegram: @${lead.username} · ${motivo}`);

@@ -35,10 +35,18 @@ function legendaCurta(t, n = 700) { const x = String(t || ''); return x.length >
 // Mostra um vídeo pronto (quadro + vídeo + legenda) com os botões de publicar
 async function mostrarPrevia({ chatId, video, publicacao, titulo, soTikTok = false }) {
   const leg = `🎬 <b>${esc(titulo || video.tema || 'Vídeo')}</b> · vídeo #${video.id}${publicacao ? ` · rascunho #${publicacao.id}` : ''}\n\n${esc(legendaCurta(publicacao ? publicacao.legenda : ''))}`;
-  if (video.video_url) await tg.enviarMidia('video', video.video_url, leg.slice(0, 1000), { chatId });
-  else if (video.imagem_url) await tg.enviarMidia('foto', video.imagem_url, leg.slice(0, 1000), { chatId });
-  if (publicacao) return tg.enviar(`O que faço com o rascunho #${publicacao.id}?${soTikTok ? '\nEsta linha é pensada para o TikTok: o padrão é publicar só lá.' : ''}\n<i>Editar legenda: /legenda ${publicacao.id} novo texto</i>`, { chatId, botoes: botoesPublicacao(publicacao.id, { soTikTok }) });
-  return tg.enviar(`Vídeo #${video.id} pronto, sem rascunho. Use /videos para preparar a publicação.`, { chatId });
+  // Uma mensagem só: a mídia já leva a legenda e os botões (antes eram duas)
+  if (publicacao) {
+    const rodape = `\n\n${soTikTok ? 'Linha pensada para o TikTok: o padrão é publicar só lá. ' : ''}<i>Editar legenda: /legenda ${publicacao.id} novo texto</i>`;
+    const texto = `🎬 <b>${esc(titulo || video.tema || 'Vídeo')}</b> · vídeo #${video.id} · rascunho #${publicacao.id}\n\n${esc(legendaCurta(publicacao.legenda, 550))}${rodape}`;
+    const botoes = botoesPublicacao(publicacao.id, { soTikTok });
+    if (video.video_url) return tg.enviarMidia('video', video.video_url, texto, { chatId, botoes });
+    if (video.imagem_url) return tg.enviarMidia('foto', video.imagem_url, texto, { chatId, botoes });
+    return tg.enviar(texto, { chatId, botoes });
+  }
+  if (video.video_url) await tg.enviarMidia('video', video.video_url, leg.slice(0, 1000), { chatId, essencial: true });
+  else if (video.imagem_url) await tg.enviarMidia('foto', video.imagem_url, leg.slice(0, 1000), { chatId, essencial: true });
+  return tg.enviar(`Vídeo #${video.id} pronto, sem rascunho. Use /videos para preparar a publicação.`, { chatId, essencial: true });
 }
 
 // Acompanha uma execução da Fábrica de Reels e avisa no fim
@@ -303,9 +311,8 @@ async function tiktokManual(pubId, chatId = null) {
   if (!p || !p.video_url) return false;
   const titulo = String(p.tiktok_titulo || String(p.legenda || '').split('\n').filter(Boolean)[0] || '').slice(0, s.hfMcp.TIKTOK_TITULO_MAX);
   db.prepare("UPDATE publicacoes SET tiktok_status='MANUAL', tiktok_titulo=?, tiktok_erro=NULL, atualizado_em=? WHERE id=?").run(titulo, agora(), p.id);
-  await tg.enviarMidia('video', p.video_url, `🎵 <b>Para o TikTok</b> · publicação #${p.id}\nSalve este vídeo e publique no app do TikTok com a legenda da próxima mensagem.`, { chatId });
-  await tg.enviar(`<code>${esc(titulo)}</code>`, { chatId });
-  return tg.enviar('Toque na legenda acima para copiar. No TikTok, vale escolher um som em alta na hora de postar. Quando publicar, me avise:', { chatId, botoes: [[{ text: '✅ Já publiquei no TikTok', callback_data: `ttok:${p.id}` }, { text: '⏭ Não vou publicar', callback_data: `ttno:${p.id}` }]] });
+  // Uma mensagem só (antes eram três): vídeo + legenda para copiar + botões
+  return tg.enviarMidia('video', p.video_url, `🎵 <b>Para o TikTok</b> · publicação #${p.id}\nSalve o vídeo e publique no app do TikTok com esta legenda (toque para copiar):\n\n<code>${esc(titulo)}</code>`, { chatId, botoes: [[{ text: '✅ Já publiquei no TikTok', callback_data: `ttok:${p.id}` }, { text: '⏭ Não vou publicar', callback_data: `ttno:${p.id}` }]] });
 }
 
 async function cmdTiktok({ chatId, args }) {
@@ -532,7 +539,7 @@ async function aoVideoPronto(videoId) {
   let pub = v.publicacao_id ? s.obterPublicacao(v.publicacao_id) : null;
   if (!pub) pub = await s.publicarReelNosDois(v.id, { legenda: v.legenda || '', titulo_tiktok: v.titulo_tiktok || undefined, publicar_agora: false });
   await mostrarPrevia({ video: v, publicacao: pub, titulo: `${v.tema || 'Vídeo'} — pronto para aprovar`, soTikTok: /^TikTok Negócio/.test(v.tema || '') });
-  if (!v.legenda) await tg.enviar(`⚠️ Sem legenda: defina com /legenda ${pub.id} texto antes de publicar.`);
+  if (!v.legenda) await tg.enviar(`⚠️ Sem legenda: defina com /legenda ${pub.id} texto antes de publicar.`, { essencial: true });
 }
 
 module.exports = { iniciar, aoVideoPronto, tiktokManual, loteFuncionalidades, previaCarrossel };

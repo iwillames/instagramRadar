@@ -257,7 +257,7 @@ async function acompanhar() {
     const pend = db.prepare("SELECT publicacao_id FROM reels_teste WHERE status='AGENDADO'").all();
     for (const p of pend) cancelar(p.publicacao_id);
     log('aviso', `Reel de teste #${l.publicacao_id} falhou ao publicar: ${l.erro}. Teste desligado; ${pend.length} agendado(s) cancelado(s).`);
-    await avisar(`⚠️ <b>Reel de teste #${l.publicacao_id} não saiu</b>\nA Meta respondeu: ${esc(l.erro)}\nDesliguei o teste e cancelei ${pend.length} agendado(s). Nada mais sai até alguém religar (/reels_teste liga).`);
+    await avisar(`⚠️ <b>Reel de teste #${l.publicacao_id} não saiu</b>\nA Meta respondeu: ${esc(l.erro)}\nDesliguei o teste e cancelei ${pend.length} agendado(s). Nada mais sai até alguém religar (/reels_teste liga).`, { essencial: true });
   }
 }
 

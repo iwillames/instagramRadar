@@ -9,6 +9,7 @@
 // Long polling (sem URL pública). Só responde ao chat pareado.
 // ============================================================
 const crypto = require('node:crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { db, agora, obterConfig, definirConfig } = require('./db');
 
 const TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
@@ -37,8 +38,24 @@ const hhmm = (iso) => { try { return new Date(iso).toLocaleTimeString('pt-BR', {
 const chatPareado = () => String(process.env.TELEGRAM_CHAT_ID || obterConfig('telegram_chat_id') || '').trim();
 
 function configurado() { return Boolean(TOKEN); }
+
+// ---------------- filtro de avisos (14/11/2026, pedido do Isaac: "reduza ao máximo os envios via Telegram") ----------------
+// No nível "essencial" (padrão) só passa: resposta a comando ou botão dele, mensagem com botões (espera decisão dele)
+// e o que o chamador marca com { essencial: true } (agente parado, lead que quer falar com ele, bloqueio).
+// Resumos, "começou", "publicado", confirmações de comentário e relatórios automáticos ficam só no painel e no log.
+// Voltar ao volume antigo: /avisos tudo (config telegram_nivel).
+const pedidoDoIsaac = new AsyncLocalStorage(); // ligado enquanto se atende um comando ou botão dele
+const nivelAvisos = () => (String(obterConfig('telegram_nivel') || '').trim() === 'tudo' ? 'tudo' : 'essencial');
+let silenciadas = { dia: '', n: 0 };
+function passa({ chatId = null, botoes = null, essencial = false } = {}) {
+  if (chatId || botoes || essencial || pedidoDoIsaac.getStore() || nivelAvisos() === 'tudo') return true;
+  const dia = new Date().toISOString().slice(0, 10);
+  silenciadas = silenciadas.dia === dia ? { dia, n: silenciadas.n + 1 } : { dia, n: 1 };
+  return false;
+}
+
 function estado() {
-  return { configurado: configurado(), pareado: Boolean(chatPareado()), rodando, codigo_pareamento: chatPareado() ? null : codigoPareamento };
+  return { configurado: configurado(), pareado: Boolean(chatPareado()), rodando, codigo_pareamento: chatPareado() ? null : codigoPareamento, nivel_avisos: nivelAvisos(), silenciadas_hoje: silenciadas.dia === new Date().toISOString().slice(0, 10) ? silenciadas.n : 0 };
 }
 
 async function api(metodo, corpo = {}, timeoutMs = 35000) {
@@ -51,9 +68,10 @@ async function api(metodo, corpo = {}, timeoutMs = 35000) {
 }
 
 // Envia texto (HTML), quebrando em pedaços de até 3800 caracteres
-async function enviar(texto, { botoes = null, chatId = null } = {}) {
+async function enviar(texto, { botoes = null, chatId = null, essencial = false } = {}) {
   const chat = chatId || chatPareado();
   if (!configurado() || !chat) return false;
+  if (!passa({ chatId, botoes, essencial })) return false;
   const partes = [];
   let resto = String(texto);
   while (resto.length > 3800) { const corte = resto.lastIndexOf('\n', 3800) > 1000 ? resto.lastIndexOf('\n', 3800) : 3800; partes.push(resto.slice(0, corte)); resto = resto.slice(corte); }
@@ -67,9 +85,10 @@ async function enviar(texto, { botoes = null, chatId = null } = {}) {
 }
 
 // Foto ou vídeo por URL pública (o Telegram baixa direto do link)
-async function enviarMidia(tipo, url, legenda = '', { chatId = null, botoes = null } = {}) {
+async function enviarMidia(tipo, url, legenda = '', { chatId = null, botoes = null, essencial = false } = {}) {
   const chat = chatId || chatPareado();
   if (!configurado() || !chat || !url) return false;
+  if (!passa({ chatId, botoes, essencial })) return false;
   const corpo = { chat_id: chat, caption: String(legenda).slice(0, 1000), parse_mode: 'HTML' };
   corpo[tipo === 'video' ? 'video' : 'photo'] = url;
   if (botoes) corpo.reply_markup = { inline_keyboard: botoes };
@@ -94,10 +113,28 @@ async function enviarArquivo(tipo, url, corpo) {
   return j.result;
 }
 
+// Várias fotos numa mensagem só (álbum de 2 a 10): uma notificação no lugar de uma por foto
+async function enviarAlbum(urls, legenda = '', { chatId = null, essencial = false } = {}) {
+  const chat = chatId || chatPareado();
+  const lista = (urls || []).filter(Boolean).slice(0, 10);
+  if (!configurado() || !chat || !lista.length) return false;
+  if (!passa({ chatId, essencial })) return false;
+  if (lista.length === 1) return enviarMidia('foto', lista[0], legenda, { chatId: chat });
+  const media = lista.map((u, i) => ({ type: 'photo', media: u, ...(i === 0 && legenda ? { caption: String(legenda).slice(0, 1000), parse_mode: 'HTML' } : {}) }));
+  try { await api('sendMediaGroup', { chat_id: chat, media }, 90000); return true; }
+  catch (e) {
+    // O Telegram não conseguiu baixar alguma URL: cai para uma foto por vez (que sabe subir o arquivo)
+    console.error('[telegram] álbum falhou, mandando uma a uma:', e.message);
+    for (const [i, u] of lista.entries()) { try { await enviarMidia('foto', u, `${i + 1}/${lista.length}`, { chatId: chat }); } catch { /* segue com as outras */ } }
+    return true;
+  }
+}
+
 // Arquivo gerado pelo Radar (ex.: o relatório da reunião em HTML), enviado como documento
-async function enviarDocumento(nome, conteudo, legenda = '', { chatId = null, tipo = 'text/html' } = {}) {
+async function enviarDocumento(nome, conteudo, legenda = '', { chatId = null, tipo = 'text/html', essencial = false } = {}) {
   const chat = chatId || chatPareado();
   if (!configurado() || !chat) return false;
+  if (!passa({ chatId, essencial })) return false;
   const fd = new FormData();
   fd.set('chat_id', String(chat));
   if (legenda) { fd.set('caption', String(legenda).slice(0, 1000)); fd.set('parse_mode', 'HTML'); }
@@ -113,20 +150,22 @@ async function enviarDocumento(nome, conteudo, legenda = '', { chatId = null, ti
 // Avisos do agente: junta mensagens próximas para não virar spam
 let pendentesAviso = [];
 let timerAviso = null;
-function notificar(texto) {
+function notificar(texto, { essencial = false } = {}) {
   if (!configurado() || !chatPareado()) return;
+  if (!passa({ essencial })) return; // decide na entrada: o envio agrupado abaixo já sai liberado
   pendentesAviso.push(texto);
   if (timerAviso) return;
   timerAviso = setTimeout(async () => {
     const lote = pendentesAviso.splice(0);
     timerAviso = null;
-    await enviar(lote.slice(0, 12).join('\n\n') + (lote.length > 12 ? `\n\n(+${lote.length - 12} avisos)` : ''));
+    await enviar(lote.slice(0, 12).join('\n\n') + (lote.length > 12 ? `\n\n(+${lote.length - 12} avisos)` : ''), { essencial: true });
   }, 20000);
 }
 // Chamado a cada registro de log do agente: só o que merece atenção vai para o celular
 function aoRegistrarAgente(nivel, ciclo, texto) {
   const t = String(texto);
-  if (nivel === 'erro') return notificar(`⚠️ <b>${esc(ciclo)}</b>: ${esc(t.slice(0, 300))}`);
+  // Essencial: recurso que se desligou sozinho ou sinal de bloqueio/restrição da conta (sempre nível erro)
+  if (nivel === 'erro') return notificar(`⚠️ <b>${esc(ciclo)}</b>: ${esc(t.slice(0, 300))}`, { essencial: /DESLIGAD|bloqueio|restri/i.test(t) });
   // Comentários publicados já chegam como confirmação individual; não repetir no aviso agrupado
   if (ciclo === 'confirmacao' || (ciclo === 'comentarios' && /^Respondeu o comentário/.test(t))) return;
   if (/respost|respondeu|DESLIGADO|restri|bloqueio|verificação/i.test(t)) return notificar(`🔔 <b>${esc(ciclo)}</b>: ${esc(t.slice(0, 300))}`);
@@ -204,6 +243,7 @@ const AJUDA = [
   '/publicacoes · últimos Reels e métricas',
   '/relatorio · relatório dos últimos 7 dias',
   '/log · últimos registros do agente',
+  '/avisos · [essencial|tudo] quanto o Radar escreve aqui sozinho',
   '',
   '<b>Comandar</b>',
   '/piloto · agente autônomo (envia sozinho)',
@@ -273,6 +313,15 @@ async function executarComando(cmd, chatId, args = '') {
       await enviar('⏳ Coleta completa iniciada. Aviso quando terminar.', { chatId });
       try { const r = await modulos.coleta.executar('completa'); return enviar(`✅ Coleta #${r.id}: ${esc(r.status)}.`, { chatId }); }
       catch (e) { return enviar(`⚠️ Coleta falhou: ${esc(e.message)}`, { chatId }); }
+    }
+    case 'avisos': {
+      const a = String(args || '').trim().toLowerCase();
+      if (a === 'tudo' || a === 'essencial') definirConfig('telegram_nivel', a);
+      else if (a) return enviar('Use: /avisos essencial ou /avisos tudo', { chatId });
+      const e = estado();
+      return enviar(e.nivel_avisos === 'tudo'
+        ? '🔔 Avisos: <b>tudo</b>. Chegam resumos, andamento, confirmações e relatórios. Para reduzir: /avisos essencial'
+        : `🔕 Avisos: <b>só o essencial</b>. Chega o que espera decisão sua (botões), agente parado, lead que quer falar com você e bloqueio da conta. O resto fica no painel e nos comandos (/status, /respostas, /log, /relatorio_semanal, /gargalo). Hoje ${e.silenciadas_hoje} aviso(s) não foram enviados.\nPara voltar: /avisos tudo`, { chatId });
     }
     default: return enviar(`Não conheço /${esc(cmd)}. Envie /ajuda para ver os comandos.`, { chatId });
   }
@@ -415,6 +464,7 @@ function resumoDoPeriodo(rotulo) {
   ].join('\n');
 }
 function verificarResumos() {
+  if (nivelAvisos() !== 'tudo') return; // resumos de manhã, tarde e noite só no nível "tudo" (/status mostra o mesmo)
   const d = new Date();
   const agoraHm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const hoje = d.toISOString().slice(0, 10);
@@ -438,8 +488,9 @@ async function laco() {
       const updates = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 35000);
       for (const u of updates) {
         offset = u.update_id + 1;
-        if (u.message) await tratarMensagem(u.message);
-        else if (u.callback_query) await tratarCallback(u.callback_query);
+        // Tudo o que nasce de um comando ou botão dele passa pelo filtro de avisos (ele pediu)
+        if (u.message) await pedidoDoIsaac.run(true, () => tratarMensagem(u.message));
+        else if (u.callback_query) await pedidoDoIsaac.run(true, () => tratarCallback(u.callback_query));
       }
     } catch (e) {
       if (!/aborted|timeout/i.test(e.message)) console.error('[telegram]', e.message);
@@ -459,4 +510,4 @@ function iniciar(deps) {
   else console.log(`  Telegram: ligado, aguardando pareamento. Envie ao bot: /parear ${codigoPareamento}`);
 }
 
-module.exports = { iniciar, enviar, enviarMidia, enviarDocumento, notificar, aoRegistrarAgente, estado, configurado, registrarComando, registrarCallback, pedirConfirmacao, esc, chatPareado };
+module.exports = { iniciar, enviar, enviarMidia, enviarAlbum, enviarDocumento, notificar, aoRegistrarAgente, estado, configurado, registrarComando, registrarCallback, pedirConfirmacao, esc, chatPareado };

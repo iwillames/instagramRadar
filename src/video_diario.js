@@ -85,7 +85,7 @@ async function executar({ forcar = false } = {}) {
     if (soLara) {
       definirConfig('video_diario_ultimo', hoje);
       log('aviso', 'Vídeo diário só com a Lara, mas a fila de episódios dela acabou: hoje fica sem vídeo.');
-      avisar('🎬 <b>Vídeo diário</b>: acabou a fila de episódios da Lara e hoje ficou sem vídeo. Me passe os próximos temas ou volte a alternar com o BICO (video_diario_so_lara = 0).');
+      avisar('🎬 <b>Vídeo diário</b>: acabou a fila de episódios da Lara e hoje ficou sem vídeo. Me passe os próximos temas ou volte a alternar com o BICO (video_diario_so_lara = 0).', { essencial: true });
       return { pulado: 'fila da Lara acabou' };
     }
     if (!d.ia.disponivel()) throw new Error('IA indisponível');
@@ -466,7 +466,7 @@ async function anteciparLara(chave) {
     const laudo = r.aprovado
       ? `🎙 ECO conferiu a fala: “${esc(r.disse)}”${r.avisos.length ? ` (${esc(r.avisos.join('; '))})` : ''}\n\nFica guardado para o dia dele; nada foi publicado. O sotaque o ECO não mede: confere com o som ligado.`
       : `🎙 <b>ECO reprovou a fala</b>\nRoteiro: “${esc(r.esperado)}”\nEla disse: “${esc(r.disse || '—')}”\n${r.problemas.slice(0, 4).map((p) => `• ${esc(p)}`).join('\n')}\n\nNão guardei: no dia dele o diário gera de novo e o ECO confere outra vez.`;
-    try { await d.telegram.enviarMidia('video', v.video_url, `🎬 <b>Lara Layer · episódio antecipado</b>\n${esc(ep.titulo)}\n\n${laudo}`.slice(0, 1000)); } catch { /* opcional */ }
+    try { await d.telegram.enviarMidia('video', v.video_url, `🎬 <b>Lara Layer · episódio antecipado</b>\n${esc(ep.titulo)}\n\n${laudo}`.slice(0, 1000), { essencial: true }); } catch { /* opcional */ }
   })().catch((e) => log('erro', `Lara Layer antecipada: ${e.message}`)).finally(() => { antecipando = null; });
   return { ok: true, chave, video: videoId, custo };
 }

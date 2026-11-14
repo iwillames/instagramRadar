@@ -375,7 +375,7 @@ async function preparar(serie, horario) {
       if (!obterConfig(`${SERIES[serie].prefixo}_catalogo_acabou`)) {
         definirConfig(`${SERIES[serie].prefixo}_catalogo_acabou`, agora());
         log('aviso', `Acabou o catálogo da série ${SERIES[serie].nome} do carrossel semanal; nada foi preparado.`);
-        avisar(`🖼 <b>Carrossel semanal (${esc(SERIES[serie].nome)})</b>: acabou o catálogo. Me diga os próximos temas para a série continuar.`);
+        avisar(`🖼 <b>Carrossel semanal (${esc(SERIES[serie].nome)})</b>: acabou o catálogo. Me diga os próximos temas para a série continuar.`, { essencial: true });
       }
       return { pulado: `acabou o catálogo da série ${SERIES[serie].nome}` };
     }
@@ -403,7 +403,7 @@ async function preparar(serie, horario) {
     definirConfig(`carrossel_semanal_falhas_${dia}`, String(n));
     definirConfig('carrossel_semanal_ultima_falha', agora());
     log('erro', `Carrossel semanal (${SERIES[serie].nome}) de ${dia} falhou (tentativa ${n} de ${MAX_FALHAS}): ${e.message}`);
-    if (n >= MAX_FALHAS) avisar(`⚠️ <b>Carrossel semanal</b> de ${esc(quando(horario))} não ficou pronto em ${MAX_FALHAS} tentativas: ${esc(e.message)}\nTente de novo com /carrossel_semanal_agora ${serie}.`);
+    if (n >= MAX_FALHAS) avisar(`⚠️ <b>Carrossel semanal</b> de ${esc(quando(horario))} não ficou pronto em ${MAX_FALHAS} tentativas: ${esc(e.message)}\nTente de novo com /carrossel_semanal_agora ${serie}.`, { essencial: true });
     return { erro: e.message };
   } finally { emExecucao = false; }
 }
@@ -416,7 +416,8 @@ const botoes = (pubId, horario) => [
 async function enviarPrevia(pubId, rot, horario) {
   const tg = d && d.telegram;
   if (!tg || !tg.chatPareado || !tg.chatPareado()) return false;
-  for (const [i, url] of rot.urls.entries()) { try { await tg.enviarMidia('foto', url, `${i + 1}/${rot.urls.length}`); } catch { /* segue com as outras */ } }
+  // As lâminas vão num álbum só (antes, uma mensagem por lâmina); essencial: ele precisa ver para aprovar
+  try { await tg.enviarAlbum(rot.urls, '', { essencial: true }); } catch { /* a prévia com os botões segue mesmo sem as fotos */ }
   return tg.enviar(`🖼 <b>Carrossel da semana · ${esc(SERIES[rot.serie].nome)}</b> · ${esc(rot.tema)} · rascunho #${pubId}\nSai <b>${esc(quando(horario))}</b> no Instagram, só com o seu OK. Sem crédito gasto.\n\n${esc(rot.legenda.slice(0, 900))}`, { botoes: botoes(pubId, horario) });
 }
 
@@ -451,7 +452,7 @@ function acompanhar() {
       avisar(`✅ <b>Carrossel da semana publicado</b> · ${esc(tema)}\n${esc(p.permalink || `publicação #${p.id}`)}`);
     } else if (p.status === 'ERRO' && obterConfig(marca) !== 'erro') {
       definirConfig(marca, 'erro');
-      avisar(`⚠️ <b>Carrossel da semana não saiu</b> (#${p.id}): ${esc(p.erro || 'erro sem detalhe')}`);
+      avisar(`⚠️ <b>Carrossel da semana não saiu</b> (#${p.id}): ${esc(p.erro || 'erro sem detalhe')}`, { essencial: true });
     }
   }
 }
