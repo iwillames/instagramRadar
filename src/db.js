@@ -381,6 +381,13 @@ function migrar() {
     criado_em   TEXT NOT NULL
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS ix_engajamentos_criado ON engajamentos(criado_em)');
+  // 14/11/2026: "leads novos hoje" do Ao vivo (robos.js) varria a tabela leads inteira (18,6 MB) a cada 8 s;
+  // com o disco ocupado pelo OneDrive o painel parou de responder e o vigia reiniciava o servidor a cada 7 min
+  db.exec('CREATE INDEX IF NOT EXISTS ix_leads_criado ON leads(criado_em)');
+  // A causa principal do travamento de 13–14/11: o robô de fontes roda 5 min depois de o servidor subir e a consulta
+  // `rendimento` casava cada um dos 73 mil posts com TODOS os envios ENVIADO (sem índice por lead): minutos com o
+  // laço preso, o vigia matava o Node antes do fim, a rodada nunca era marcada como feita e repetia a cada subida
+  db.exec('CREATE INDEX IF NOT EXISTS ix_envios_lead ON envios(lead_id, tipo, status)');
   // Publicação no TikTok (via MCP da Higgsfield), registrada na mesma linha da publicação
   const pub = db.prepare('PRAGMA table_info(publicacoes)').all().map((c) => c.name);
   for (const [col, tipo] of [['tiktok_publish_id', 'TEXT'], ['tiktok_status', 'TEXT'], ['tiktok_titulo', 'TEXT'], ['tiktok_musica', 'TEXT'], ['tiktok_em', 'TEXT'], ['tiktok_erro', 'TEXT']]) {

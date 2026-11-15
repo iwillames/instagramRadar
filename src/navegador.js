@@ -304,7 +304,10 @@ function inserirTextoNo(backendId, texto) {
 // curtida nem seguida, e 26 segundos toques queimados. Mandar a aba a uma página do Radar e voltar troca o processo
 // dela e resolveu na hora. Agora é automático: o comando que recebe esse erro troca o processo antes de devolver o erro,
 // e o próximo comando já pega a aba boa. Nada é repetido aqui, a não ser a leitura da conta (só leitura).
-const semAcessoAba = (e) => /Cannot access contents of/i.test(String((e && e.message) || e));
+// 14/11/2026: mesma saída para "Frame with ID 0 is showing error page" (a aba ficou numa página de erro do Chrome,
+// provavelmente a internet caiu numa carga): de 11/11 10:19 a 14/11 16:35 nenhum comando passou, 3 dias sem DM nem
+// curtida. Ir a uma página do Radar e voltar resolveu na hora, igual ao caso de 03/11.
+const semAcessoAba = (e) => /Cannot access contents of|showing error page/i.test(String((e && e.message) || e));
 let ultimaTroca = 0;
 let trocasDeProcesso = 0;
 async function trocarProcessoDaAba() {
