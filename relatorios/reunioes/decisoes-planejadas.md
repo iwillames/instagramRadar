@@ -1,8 +1,32 @@
 # Decisões planejadas nas reuniões dos robôs
 
-Atualizado em 09/11/2026, 09:04. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
+Atualizado em 16/11/2026, 09:03. Cada decisão saiu de uma reunião, passou pelo supervisor e espera (ou já teve) o OK do Isaac. O relatório completo de cada reunião, com a conversa inteira, está nesta pasta.
 
-## Esperando o Isaac (8)
+## Esperando o Isaac (10)
+
+### #63 · Oferecer acesso vitalício ou desconto permanente aos primeiros pagantes que trouxerem 3 indicações comprovadas
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** debate do modelo de negócio, ideia de SKILLS
+- **Hipótese:** Se recompensarmos o primeiro cliente que indicar 3 leads com números e um deles virar pagante, a taxa_assinatura dos 97 sobe em 28 dias porque ele tem motivo real para testar, compartilhar e validar a indicação — não template genérico.
+- **Por quê:** Zero assinaturas pagas até agora; os 97 que viram a conta real no Direct têm apenas 1 cadastro em 7 dias; incentivo real (vitalício ou desconto, valor a definir pelo Isaac) inverte o jogo: quem assina PRIMEIRO recebe estímulo para indicar.
+- **O que fazer:** Assim que o primeiro lead dos 97 virar pagante, oferecer acesso vitalício ou desconto permanente (valor a definir pelo Isaac) se trazer 3 indicações com números comprovados (peso, horas, filamento) e um deles virar cliente pagando também. App devolve link de indicação único para o cliente. Radar marca o novo cliente de quem indicou. Medir taxa_assinatura dos 97 em 28 dias e quantas indicações o primeiro cliente traz.
+- **Quem executa:** Claude Code no app (Lovable, gasta créditos)
+- **Meta:** Testes → assinaturas pagas (7 dias, %) de 0 para **5** em 28 dias
+- **Reunião:** #13 de 16/11/2026, 09:00 (reuniao-13-2026-11-16.md)
+- **Risco:** Se nenhum dos 97 assinar em 28 dias com incentivo, a gente aprende que indicação não resolve — o problema é o próprio convencimento do primeiro cliente, não a recompensa.
+- **Supervisor:** Plano aprovado com ressalva. Oferecer vitalício ou desconto (valor a definir pelo Isaac) para primeiro cliente que trouxer 3 indicações é função nova no app (link de indicação único, rastreamento de quem indicou). Executa em Claude Code, automático, sem Isaac manualmente. Hipótese é clara: incentivo inverte o jogo. Indicador (taxa_assinatura) está certo. Prazo (28 dias) é realista. Risco declarado é honesto — aprende algo importante se falhar. APROVADO.
+
+### #54 · Reativar orçamento de exemplo no onboarding do teste grátis
+
+- **Situação:** esperando o Isaac
+- **De onde veio:** operação do funil, proposta de ÍRIS
+- **Por quê:** pauta 2: em_teste_agora = 1, cadastros_7d = 1, assinaturas_pagas = 0, nenhum dos que entraram ativou a impressora ou fez orçamento
+- **O que fazer:** Restaurar a tela que mostra um orçamento pronto (peso, horas, custo real com purga e energia) quando o lead termina o cadastro do teste, antes de pedir impressora.
+- **Meta:** Testes → assinaturas pagas (7 dias, %) de 0 para **5** em 14 dias
+- **Reunião:** #13 de 16/11/2026, 09:00 (reuniao-13-2026-11-16.md)
+- **Risco:** Se o exemplo for muito caro ou confuso, o lead desiste logo; precisa ser uma peça pequena que mostre como o sistema economiza tempo.
+- **Supervisor:** Proposta válida. Tarefa clara: restaurar orçamento de exemplo no onboarding. Caminho existe (teste grátis → ativação impressora → orçamento → assinatura). Meta 5% em 14 dias é realista (1 testando agora, 20 vencidos). Não depende de Isaac manualmente.
 
 ### #48 · Concentrar abordagens em terça e quarta, dias de maior resposta
 
